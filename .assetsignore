@@ -1,0 +1,11 @@
+src/**
+node_modules/**
+.wrangler/**
+.git/**
+wrangler.jsonc
+schema.sql
+package.json
+package-lock.json
+tsconfig.json
+.assetsignore
+.gitignore
