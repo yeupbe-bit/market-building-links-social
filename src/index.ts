@@ -601,50 +601,57 @@ async function handleToggleLike(request: Request, env: Env, postIdStr: string): 
     return errorResponse("Post not found.", 404);
   }
 
-  const existingLike = await env.DB.prepare(
-    "SELECT 1 AS liked FROM post_likes WHERE user_id = ? AND post_id = ?"
-  )
-    .bind(user.id, postId)
-    .first<{ liked: number }>();
+  const now = Math.floor(Date.now() / 1000);
 
-  const shouldLike = !existingLike;
+  try {
+    const existingLike = await env.DB.prepare(
+      "SELECT 1 AS liked FROM post_likes WHERE user_id = ? AND post_id = ?"
+    )
+      .bind(user.id, postId)
+      .first<{ liked: number }>();
 
-  const statements = shouldLike
-    ? [
-        env.DB.prepare("INSERT OR IGNORE INTO post_likes (user_id, post_id) VALUES (?, ?)").bind(
-          user.id,
-          postId
-        ),
-        env.DB.prepare(
-          `UPDATE posts
-           SET like_count = (SELECT COUNT(*) FROM post_likes WHERE post_id = ?),
-               updated_at = unixepoch()
-           WHERE id = ?`
-        ).bind(postId, postId),
-        env.DB.prepare("SELECT like_count FROM posts WHERE id = ?").bind(postId),
-      ]
-    : [
-        env.DB.prepare("DELETE FROM post_likes WHERE user_id = ? AND post_id = ?").bind(
-          user.id,
-          postId
-        ),
-        env.DB.prepare(
-          `UPDATE posts
-           SET like_count = (SELECT COUNT(*) FROM post_likes WHERE post_id = ?),
-               updated_at = unixepoch()
-           WHERE id = ?`
-        ).bind(postId, postId),
-        env.DB.prepare("SELECT like_count FROM posts WHERE id = ?").bind(postId),
-      ];
+    const shouldLike = !existingLike;
 
-  const batchResults = await env.DB.batch(statements);
-  const countRow = batchResults[2]?.results?.[0] as { like_count: number } | undefined;
+    const statements = shouldLike
+      ? [
+          env.DB.prepare("INSERT OR IGNORE INTO post_likes (user_id, post_id) VALUES (?, ?)").bind(
+            user.id,
+            postId
+          ),
+          env.DB.prepare(
+            `UPDATE posts
+             SET like_count = (SELECT COUNT(*) FROM post_likes WHERE post_id = ?),
+                 updated_at = ?
+             WHERE id = ?`
+          ).bind(postId, now, postId),
+          env.DB.prepare("SELECT like_count FROM posts WHERE id = ?").bind(postId),
+        ]
+      : [
+          env.DB.prepare("DELETE FROM post_likes WHERE user_id = ? AND post_id = ?").bind(
+            user.id,
+            postId
+          ),
+          env.DB.prepare(
+            `UPDATE posts
+             SET like_count = (SELECT COUNT(*) FROM post_likes WHERE post_id = ?),
+                 updated_at = ?
+             WHERE id = ?`
+          ).bind(postId, now, postId),
+          env.DB.prepare("SELECT like_count FROM posts WHERE id = ?").bind(postId),
+        ];
 
-  return jsonResponse({
-    post_id: postId,
-    liked: shouldLike,
-    like_count: countRow?.like_count ?? 0,
-  });
+    const batchResults = await env.DB.batch(statements);
+    const countRow = batchResults[2]?.results?.[0] as { like_count: number } | undefined;
+
+    return jsonResponse({
+      post_id: postId,
+      liked: shouldLike,
+      like_count: countRow?.like_count ?? 0,
+    });
+  } catch (err) {
+    console.error("handleToggleLike failed:", { postId, userId: user.id, error: err });
+    return errorResponse("Failed to toggle like.", 500);
+  }
 }
 
 // --- Reports Handler ---

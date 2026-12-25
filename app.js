@@ -587,7 +587,7 @@
           throw new Error(data.error || `Failed to toggle like (${status})`);
         }
         const nextLiked = typeof data.liked === "boolean" ? data.liked : !build.liked;
-        const serverCount = data.likes_count ?? data.likesCount ?? data.likes;
+        const serverCount = data.like_count ?? data.likes_count ?? data.likesCount ?? data.likes;
         build.liked = nextLiked;
         if (typeof serverCount === "number") {
           build.likesCount = serverCount;
@@ -719,12 +719,13 @@
         if (data.status !== 200) {
           throw new Error(data.status === 404 ? "Build not found (404)" : "Build data unavailable");
         }
-        const author = (data.author || "").trim() || fallbackAuthor;
+        const author = (data.author || data.author_name || "").trim() || fallbackAuthor;
+        const rawImg = data.image || data.image_url || data.thumbnail || data.og_image || data.preview_image || "";
         return {
           ...base,
           title:  titleFromAuthor(author),
           author,
-          image:  (data.image  || "").trim() || FALLBACK_IMAGE,
+          image:  String(rawImg).trim() || FALLBACK_IMAGE,
         };
       } catch (err) {
         return {
@@ -1049,9 +1050,10 @@
         modalTags.hidden = true;
       }
 
+      modalImg.referrerPolicy = "no-referrer";
       modalImg.src = build.image || FALLBACK_IMAGE;
       modalImg.alt = build.title;
-      modalImg.onerror = () => { modalImg.src = FALLBACK_IMAGE; };
+      modalImg.onerror = () => { modalImg.onerror = null; modalImg.src = FALLBACK_IMAGE; };
       modalTitle.textContent = build.title;
       modalAuthor.textContent = "";
       modalAuthor.hidden = true;
@@ -1244,10 +1246,11 @@
 
       const img = document.createElement("img");
       img.className = "image";
+      img.referrerPolicy = "no-referrer";
       img.src = build.image || FALLBACK_IMAGE;
       img.alt = build.title;
       img.loading = "lazy";
-      img.onerror = () => { img.src = FALLBACK_IMAGE; };
+      img.onerror = () => { img.onerror = null; img.src = FALLBACK_IMAGE; };
 
       const star = document.createElement("button");
       star.type = "button";
@@ -2004,8 +2007,8 @@
           body: JSON.stringify({
             url: newBuild.url,
             title: newBuild.title,
-            author: newBuild.author,
-            image: newBuild.image,
+            author_name: newBuild.author,
+            image_url: newBuild.image === FALLBACK_IMAGE ? "" : newBuild.image,
             tags: newBuild.tags,
             notes: newBuild.notes,
           }),
