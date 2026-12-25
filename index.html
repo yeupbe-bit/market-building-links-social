@@ -29,7 +29,7 @@ body{padding-top:60px!important}
 <div class="ssr-menu ssr-anim">
 <button type="button" class="ssr-btn" aria-label="Site menu" aria-expanded="false"><i></i><i></i></button>
 <div class="ssr-shade"></div>
-<nav class="ssr-nav" aria-label="SSR tools"><a href="https://yeupbe-bit.github.io/home-linker/">Home</a><a href="https://yeupbe-bit.github.io/color-picker-ssr/">Paint Studio</a><a href="https://yeupbe-bit.github.io/market-building-links/" aria-current="page">Build Hub</a></nav>
+<nav class="ssr-nav" aria-label="SSR tools"><a href="https://yeupbe-bit.github.io/home-linker/">Home</a><a href="https://yeupbe-bit.github.io/color-picker-ssr/">Paint Studio</a><a href="/" aria-current="page">Build Hub</a></nav>
 </div>
 <script>
 (function(){
@@ -66,6 +66,13 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
     <p>ALL OF YOUR CAR NEEDS IN <span class="white">ONE</span> PLACE</p>
 
     <div class="header-actions">
+      <button id="accountBtn" type="button" class="account-pill" aria-label="Account" title="Account">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+             stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="8" r="4"/>
+        </svg>
+        <span id="accountLabel">Sign In</span>
+      </button>
       <button id="addBuildBtn" class="add-btn" aria-label="Add Build" title="Add Build (N)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8"
              stroke-linecap="round" stroke-linejoin="round">
@@ -73,40 +80,46 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
         </svg>
         <span>Add Build</span>
       </button>
-      <div class="menu-anchor">
+      <div class="menu-anchor" id="menuAnchor">
         <button id="menuBtn" class="icon-btn" aria-label="Menu" aria-haspopup="true" aria-expanded="false" title="Menu">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"
                stroke-linecap="round" stroke-linejoin="round">
             <path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/>
           </svg>
         </button>
-        <div id="menuBackdrop" class="menu-backdrop">
-          <div id="menuDropdown" class="menu-dropdown" role="menu">
-            <button class="menu-item" id="menuRandom" role="menuitem">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
-                   stroke-linecap="round" stroke-linejoin="round">
-                <path d="M16 3h5v5"/><path d="M4 20 21 3"/>
-                <path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>
-              </svg>
-              Open Random Build
-            </button>
-            <button class="menu-item" id="menuIO" role="menuitem">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
-                   stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 21h14"/>
-              </svg>
-              Import / Export
-            </button>
-            <div class="menu-sep"></div>
-            <button class="menu-item danger" id="menuClear" role="menuitem">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
-                   stroke-linecap="round" stroke-linejoin="round">
-                <path d="M3 6h18"/><path d="M8 6V4h8v2"/>
-                <path d="M19 6l-1 14H6L5 6"/>
-              </svg>
-              Delete All Builds
-            </button>
-          </div>
+        <div id="menuBackdrop" class="menu-backdrop"></div>
+        <div id="menuDropdown" class="menu-dropdown" role="menu">
+          <button class="menu-item" id="menuAdmin" role="menuitem" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+                 stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3l8 4v5c0 5-3.5 8.5-8 9-4.5-.5-8-4-8-9V7l8-4z"/>
+            </svg>
+            Admin Panel
+          </button>
+          <button class="menu-item" id="menuRandom" role="menuitem">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+                 stroke-linecap="round" stroke-linejoin="round">
+              <path d="M16 3h5v5"/><path d="M4 20 21 3"/>
+              <path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>
+            </svg>
+            Open Random Build
+          </button>
+          <button class="menu-item" id="menuIO" role="menuitem">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+                 stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 21h14"/>
+            </svg>
+            Import / Export
+          </button>
+          <div class="menu-sep"></div>
+          <button class="menu-item danger" id="menuClear" role="menuitem">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+                 stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 6h18"/><path d="M8 6V4h8v2"/>
+              <path d="M19 6l-1 14H6L5 6"/>
+            </svg>
+            Delete All Builds
+          </button>
         </div>
       </div>
     </div>
@@ -136,7 +149,9 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
           <path d="M17 20V4"/><path d="M21 16l-4 4-4-4"/>
         </svg>
         <select id="sortSelect" class="sort-select" aria-label="Sort builds">
-          <option value="newest">Newest added</option>
+          <option value="newest">Newest</option>
+          <option value="popular">Popular</option>
+          <option value="random">Random</option>
           <option value="oldest">Oldest added</option>
           <option value="authorAZ">Author A–Z</option>
           <option value="authorZA">Author Z–A</option>
@@ -206,6 +221,10 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
           <button id="modalCopyBtn" type="button" class="modal-icon-btn secondary" aria-label="Copy link" title="Copy link">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>
           </button>
+          <button id="modalLikeBtn" type="button" class="modal-like-btn" aria-label="Like build" title="Like build" aria-pressed="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-4.35-9.33-8.36C.8 9.45 2.4 5.5 6.2 5.1c2.1-.22 4.1.85 5.8 2.7 1.7-1.85 3.7-2.92 5.8-2.7 3.8.4 5.4 4.35 3.53 7.54C19 16.65 12 21 12 21z"/></svg>
+            <span id="modalLikeCount">0</span>
+          </button>
           <button id="modalEditBtn" type="button" class="modal-icon-btn outline" aria-label="Edit" title="Edit">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l4.5-1 10.2-10.2a2.1 2.1 0 0 0-3-3L5.5 16z"/><path d="M14.5 6.5l3 3"/></svg>
           </button>
@@ -213,6 +232,9 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.9 5.9 6.5 0.9-4.7 4.6 1.1 6.5L12 17.8 6.2 20.9l1.1-6.5L2.6 9.8l6.5-0.9L12 3z"/></svg>
           </button>
           <div class="spacer"></div>
+          <button id="modalReportBtn" type="button" class="modal-icon-btn outline" aria-label="Report build" title="Report build">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V4"/><path d="M4 5h12l-2 4 2 4H4"/></svg>
+          </button>
           <button id="modalDeleteBtn" type="button" class="modal-icon-btn danger" aria-label="Delete" title="Delete">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
           </button>
@@ -334,6 +356,108 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
           <button id="importBtn" class="btn-outline">Import Links</button>
         </div>
         <input id="fileInput" type="file" accept=".txt,.json,text/plain,application/json" hidden>
+      </div>
+    </div>
+  </div>
+
+  <!-- Auth modal -->
+  <div id="authModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+    <div class="modal-window small">
+      <div class="modal-content">
+        <div class="modal-header">
+          <div>
+            <h2 id="authModalTitle">Account</h2>
+            <p id="authModalSub" class="modal-author">Sign in or create an account</p>
+          </div>
+          <button id="authCloseBtn" class="modal-close" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg></button>
+        </div>
+
+        <div id="authLoggedOutView">
+          <div class="auth-tabs" role="tablist">
+            <button id="authTabLogin" type="button" class="auth-tab active" role="tab" aria-selected="true">Sign In</button>
+            <button id="authTabRegister" type="button" class="auth-tab" role="tab" aria-selected="false">Register</button>
+          </div>
+          <form id="authForm">
+            <label class="field-label" for="authUsername">Username</label>
+            <input id="authUsername" class="text-input" type="text" maxlength="32" autocomplete="username" placeholder="Enter username" required>
+            <label class="field-label" for="authPassword">Password</label>
+            <input id="authPassword" class="text-input" type="password" maxlength="128" autocomplete="current-password" placeholder="Enter password" required>
+            <div id="authStatus" class="status-msg" role="status" aria-live="polite"></div>
+            <div class="io-actions">
+              <button id="authSubmitBtn" type="submit" class="btn-primary">Sign In</button>
+            </div>
+          </form>
+        </div>
+
+        <div id="authLoggedInView" hidden>
+          <div class="account-summary">
+            <div>
+              <p class="account-summary-name" id="accountSummaryName"></p>
+              <p class="account-summary-role" id="accountSummaryRole"></p>
+            </div>
+          </div>
+          <div class="io-actions">
+            <button id="authAdminBtn" type="button" class="btn-secondary" hidden>Admin Panel</button>
+            <button id="logoutBtn" type="button" class="btn-danger">Sign Out</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Report modal -->
+  <div id="reportModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="reportModalTitle">
+    <div class="modal-window small">
+      <div class="modal-content">
+        <div class="modal-header">
+          <div>
+            <h2 id="reportModalTitle">Report Build</h2>
+            <p id="reportTargetText" class="modal-author">Flag this build for review</p>
+          </div>
+          <button id="reportCloseBtn" class="modal-close" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg></button>
+        </div>
+        <form id="reportForm">
+          <label class="field-label" for="reportReason">Reason</label>
+          <select id="reportReason" class="text-input" required>
+            <option value="broken_link">Broken or dead link</option>
+            <option value="inappropriate">Inappropriate content</option>
+            <option value="spam">Spam or duplicate</option>
+            <option value="wrong_tags">Wrong car or tags</option>
+            <option value="other">Other</option>
+          </select>
+          <label class="field-label" for="reportDetails">Details (optional)</label>
+          <textarea id="reportDetails" class="text-input notes" maxlength="500" placeholder="Add context for moderators…"></textarea>
+          <div id="reportStatus" class="status-msg" role="status" aria-live="polite"></div>
+          <div class="io-actions">
+            <button type="button" id="reportCancelBtn" class="btn-outline">Cancel</button>
+            <button type="submit" id="reportSubmitBtn" class="btn-danger">Submit Report</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin modal -->
+  <div id="adminModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="adminModalTitle">
+    <div class="modal-window">
+      <div class="modal-content">
+        <div class="modal-header">
+          <div>
+            <h2 id="adminModalTitle">Admin Moderation</h2>
+            <p class="modal-author">Inspect quarantined builds, resolve reports, and manage users</p>
+          </div>
+          <button id="adminCloseBtn" class="modal-close" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg></button>
+        </div>
+        <div class="admin-toolbar">
+          <div class="auth-tabs" role="tablist">
+            <button id="adminTabQuarantine" type="button" class="auth-tab active" role="tab" aria-selected="true">Quarantined</button>
+            <button id="adminTabReports" type="button" class="auth-tab" role="tab" aria-selected="false">Reports</button>
+          </div>
+          <button id="adminRefreshBtn" type="button" class="btn-outline">Refresh</button>
+        </div>
+        <div id="adminStatus" class="status-msg" role="status" aria-live="polite"></div>
+        <div id="adminQuarantinePane" class="admin-list"></div>
+        <div id="adminReportsPane" class="admin-list" hidden></div>
       </div>
     </div>
   </div>

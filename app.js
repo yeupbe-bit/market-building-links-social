@@ -1,6 +1,8 @@
     const WORKER_SCRAPE_BASE = "https://builder-market.yeupbe.workers.dev/scrape";
+    const API_BASE = "";
     const STORAGE_KEY = "ssr_builds_v2";
     const SORT_KEY = "ssr_builds_sort_v1";
+    const AUTH_TOKEN_KEY = "ssr_auth_token_v1";
 
     const CAR_TAGS = [
       "MATSUDOKI RUSE",
@@ -144,10 +146,13 @@
     const tagFilterPill = document.getElementById("tagFilterPill");
     const tagFilterClearBtn = document.getElementById("tagFilterClearBtn");
 
+    const accountBtn    = document.getElementById("accountBtn");
+    const accountLabel  = document.getElementById("accountLabel");
     const addBuildBtn   = document.getElementById("addBuildBtn");
     const menuBtn       = document.getElementById("menuBtn");
     const menuBackdrop  = document.getElementById("menuBackdrop");
     const menuDropdown  = document.getElementById("menuDropdown");
+    const menuAdmin     = document.getElementById("menuAdmin");
     const menuRandom    = document.getElementById("menuRandom");
     const menuIO        = document.getElementById("menuIO");
     const menuClear     = document.getElementById("menuClear");
@@ -164,8 +169,11 @@
     const modalCloseBtn   = document.getElementById("modalCloseBtn");
     const modalOpenAppBtn = document.getElementById("modalOpenAppBtn");
     const modalCopyBtn    = document.getElementById("modalCopyBtn");
+    const modalLikeBtn    = document.getElementById("modalLikeBtn");
+    const modalLikeCount  = document.getElementById("modalLikeCount");
     const modalEditBtn    = document.getElementById("modalEditBtn");
     const modalFavBtn     = document.getElementById("modalFavBtn");
+    const modalReportBtn  = document.getElementById("modalReportBtn");
     const modalDeleteBtn  = document.getElementById("modalDeleteBtn");
 
     const confirmModal     = document.getElementById("confirmModal");
@@ -204,10 +212,47 @@
     const ioStatus    = document.getElementById("ioStatus");
     const fileInput   = document.getElementById("fileInput");
 
+    const authModal          = document.getElementById("authModal");
+    const authCloseBtn       = document.getElementById("authCloseBtn");
+    const authModalSub       = document.getElementById("authModalSub");
+    const authLoggedOutView  = document.getElementById("authLoggedOutView");
+    const authLoggedInView   = document.getElementById("authLoggedInView");
+    const authTabLogin       = document.getElementById("authTabLogin");
+    const authTabRegister    = document.getElementById("authTabRegister");
+    const authForm           = document.getElementById("authForm");
+    const authUsername       = document.getElementById("authUsername");
+    const authPassword       = document.getElementById("authPassword");
+    const authStatus         = document.getElementById("authStatus");
+    const authSubmitBtn      = document.getElementById("authSubmitBtn");
+    const accountSummaryName = document.getElementById("accountSummaryName");
+    const accountSummaryRole = document.getElementById("accountSummaryRole");
+    const authAdminBtn       = document.getElementById("authAdminBtn");
+    const logoutBtn          = document.getElementById("logoutBtn");
+
+    const reportModal     = document.getElementById("reportModal");
+    const reportCloseBtn  = document.getElementById("reportCloseBtn");
+    const reportCancelBtn = document.getElementById("reportCancelBtn");
+    const reportForm      = document.getElementById("reportForm");
+    const reportTargetText = document.getElementById("reportTargetText");
+    const reportReason    = document.getElementById("reportReason");
+    const reportDetails   = document.getElementById("reportDetails");
+    const reportStatus    = document.getElementById("reportStatus");
+    const reportSubmitBtn = document.getElementById("reportSubmitBtn");
+
+    const adminModal          = document.getElementById("adminModal");
+    const adminCloseBtn       = document.getElementById("adminCloseBtn");
+    const adminTabQuarantine  = document.getElementById("adminTabQuarantine");
+    const adminTabReports     = document.getElementById("adminTabReports");
+    const adminRefreshBtn     = document.getElementById("adminRefreshBtn");
+    const adminStatus         = document.getElementById("adminStatus");
+    const adminQuarantinePane = document.getElementById("adminQuarantinePane");
+    const adminReportsPane    = document.getElementById("adminReportsPane");
+
     const toastStack  = document.getElementById("toastStack");
 
     let activeBuildId = null;
     let editingBuildId = null;
+    let reportingBuildId = null;
     let importing = false;
     let searchQuery = "";
     let favOnly = false;
@@ -217,6 +262,9 @@
     let editSelectedTags = new Set();
     let tagFilterQuery = "";
     let activeTagFilter = "";
+    let currentUser = null;
+    let authMode = "login";
+    let adminTab = "quarantine";
 
     /* Dialog focus handling */
     const dialogStack = [];
@@ -405,23 +453,68 @@
       timer = setTimeout(remove, ms);
     }
 
+    /* API Client */
+    function getAuthToken() {
+      try { return localStorage.getItem(AUTH_TOKEN_KEY) || ""; } catch { return ""; }
+    }
+    function setAuthToken(token) {
+      try {
+        if (token) localStorage.setItem(AUTH_TOKEN_KEY, token);
+        else localStorage.removeItem(AUTH_TOKEN_KEY);
+      } catch {}
+    }
+    async function apiFetch(path, options = {}) {
+      const headers = new Headers(options.headers || {});
+      const token = getAuthToken();
+      if (token && !headers.has("Authorization")) {
+        headers.set("Authorization", `Bearer ${token}`);
+      }
+      if (typeof options.body === "string" && !headers.has("Content-Type")) {
+        headers.set("Content-Type", "application/json");
+      }
+      const res = await fetch(`${API_BASE}${path}`, {
+        credentials: "include",
+        ...options,
+        headers,
+      });
+      const data = await res.json().catch(() => ({}));
+      return { ok: res.ok, status: res.status, data };
+    }
+
     /* Persistence */
+    function parseTagsField(raw) {
+      if (Array.isArray(raw)) return raw;
+      if (typeof raw === "string") {
+        try {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) return parsed;
+        } catch {}
+        return raw.split(",").map((s) => s.trim()).filter(Boolean);
+      }
+      return [];
+    }
+
     function normalizeBuild(b, index) {
-      const clean = parseStrictBuildUrl(b && b.url);
+      const clean = parseStrictBuildUrl(b && (b.url || b.build_url));
       if (!clean) return null;
-      const author = ((b && b.author) || "").trim() || "www.staticshiftracing.com";
+      const author = ((b && (b.author || b.author_name || b.username)) || "").trim() || "www.staticshiftracing.com";
+      const createdTs = b && b.created_at ? Date.parse(b.created_at) : NaN;
       return {
-        id: (b && b.id) || makeId(),
+        id: (b && b.id != null) ? String(b.id) : makeId(),
         url: clean,
-        title: titleFromAuthor(author),
+        title: (b && b.title) ? String(b.title) : titleFromAuthor(author),
         author,
-        image: ((b && b.image) || "").trim() || FALLBACK_IMAGE,
+        image: ((b && (b.image || b.image_url || b.thumbnail)) || "").trim() || FALLBACK_IMAGE,
         favorite: !!(b && b.favorite),
-        notes: (b && typeof b.notes === "string") ? b.notes : "",
-        openCount: (b && Number(b.openCount)) || 0,
+        notes: (b && typeof (b.notes ?? b.description) === "string") ? (b.notes ?? b.description) : "",
+        openCount: (b && Number(b.openCount ?? b.open_count)) || 0,
         lastOpenedAt: (b && Number(b.lastOpenedAt)) || 0,
-        addedAt: (b && Number(b.addedAt)) || (Date.now() - index * 1000),
-        tags: sanitizeTags(b && b.tags),
+        addedAt: (b && Number(b.addedAt)) || (!Number.isNaN(createdTs) ? createdTs : (Date.now() - index * 1000)),
+        tags: sanitizeTags(parseTagsField(b && b.tags)),
+        likesCount: Number((b && (b.likesCount ?? b.likes_count ?? b.likes)) || 0),
+        liked: !!(b && (b.liked ?? b.is_liked ?? b.user_liked)),
+        userId: (b && (b.userId ?? b.user_id)) ?? null,
+        status: (b && b.status) || "active",
       };
     }
 
@@ -439,7 +532,74 @@
     }
 
     function findBuild(id) {
-      return builds.find((b) => b.id === id) || null;
+      return builds.find((b) => String(b.id) === String(id)) || null;
+    }
+
+    function apiSortParam(mode) {
+      if (mode === "popular") return "popular";
+      if (mode === "random") return "random";
+      return "new";
+    }
+
+    async function loadPostsFromApi() {
+      try {
+        const sort = apiSortParam(sortMode);
+        const { ok, data } = await apiFetch(`/api/posts?sort=${encodeURIComponent(sort)}`);
+        if (!ok) return false;
+        const rows = Array.isArray(data) ? data : (Array.isArray(data.posts) ? data.posts : (Array.isArray(data.items) ? data.items : null));
+        if (!rows) return false;
+
+        const localByUrl = new Map(builds.map((b) => [parseStrictBuildUrl(b.url), b]));
+        const next = [];
+        for (let i = 0; i < rows.length; i++) {
+          const norm = normalizeBuild(rows[i], i);
+          if (!norm) continue;
+          const prev = localByUrl.get(norm.url);
+          if (prev) {
+            norm.favorite = prev.favorite;
+            norm.openCount = Math.max(norm.openCount, prev.openCount || 0);
+            norm.lastOpenedAt = Math.max(norm.lastOpenedAt, prev.lastOpenedAt || 0);
+          }
+          next.push(norm);
+        }
+        builds = next;
+        saveBuilds();
+        renderBuilds();
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    async function toggleLike(buildId) {
+      const build = findBuild(buildId);
+      if (!build) return;
+      try {
+        const { ok, status, data } = await apiFetch(`/api/posts/${encodeURIComponent(build.id)}/like`, {
+          method: "POST",
+        });
+        if (status === 401) {
+          showToast("Sign in to like builds.");
+          openAuthModal();
+          return;
+        }
+        if (!ok) {
+          throw new Error(data.error || `Failed to toggle like (${status})`);
+        }
+        const nextLiked = typeof data.liked === "boolean" ? data.liked : !build.liked;
+        const serverCount = data.likes_count ?? data.likesCount ?? data.likes;
+        build.liked = nextLiked;
+        if (typeof serverCount === "number") {
+          build.likesCount = serverCount;
+        } else {
+          build.likesCount = Math.max(0, (build.likesCount || 0) + (nextLiked ? 1 : -1));
+        }
+        saveBuilds();
+        renderBuilds();
+        if (activeBuildId && String(activeBuildId) === String(build.id)) renderDetail(build);
+      } catch (err) {
+        showToast(err.message || "Could not update like.", null, null, 3500, true);
+      }
     }
 
     /* Sort + filter */
@@ -456,8 +616,11 @@
         return false;
       });
 
+      if (sortMode === "random") return list.slice();
+
       const comparators = {
         newest:     (a, b) => (b.addedAt || 0) - (a.addedAt || 0),
+        popular:    (a, b) => ((b.likesCount || 0) - (a.likesCount || 0)) || ((b.addedAt || 0) - (a.addedAt || 0)),
         oldest:     (a, b) => (a.addedAt || 0) - (b.addedAt || 0),
         authorAZ:   (a, b) => a.author.localeCompare(b.author, undefined, { sensitivity: "base" }),
         authorZA:   (a, b) => b.author.localeCompare(a.author, undefined, { sensitivity: "base" }),
@@ -475,10 +638,25 @@
     }
 
     /* Delete + undo */
-    function deleteBuild(buildId) {
-      const idx = builds.findIndex((b) => b.id === buildId);
+    async function deleteBuild(buildId) {
+      const idx = builds.findIndex((b) => String(b.id) === String(buildId));
       if (idx === -1) return;
       const removed = builds[idx];
+      try {
+        const { ok, status, data } = await apiFetch(`/api/posts/${encodeURIComponent(removed.id)}`, {
+          method: "DELETE",
+        });
+        if (status === 401 || status === 403) {
+          showToast(data.error || "You cannot delete this build.", null, null, 4000, true);
+          return;
+        }
+        if (!ok && status !== 404) {
+          showToast(data.error || "Could not delete build.", null, null, 4000, true);
+          return;
+        }
+      } catch {
+        // Offline / local fallback
+      }
       builds.splice(idx, 1);
       lastDeleted = { build: removed, index: idx };
       saveBuilds();
@@ -562,10 +740,12 @@
     /* Menu */
     function openMenu() {
       menuBackdrop.classList.add("open");
+      menuDropdown.classList.add("open");
       menuBtn.setAttribute("aria-expanded", "true");
     }
     function closeMenu() {
       menuBackdrop.classList.remove("open");
+      menuDropdown.classList.remove("open");
       menuBtn.setAttribute("aria-expanded", "false");
     }
     menuBtn.addEventListener("click", (e) => {
@@ -573,8 +753,8 @@
       if (menuBackdrop.classList.contains("open")) closeMenu();
       else openMenu();
     });
-    menuBackdrop.addEventListener("click", (e) => {
-      if (!menuDropdown.contains(e.target)) closeMenu();
+    menuBackdrop.addEventListener("click", () => {
+      closeMenu();
     });
 
     /* Tags */
@@ -896,6 +1076,13 @@
       modalFavBtn.setAttribute("aria-pressed", build.favorite ? "true" : "false");
       modalFavBtn.setAttribute("aria-label", favLabel);
       modalFavBtn.title = favLabel;
+
+      const likeCount = Number(build.likesCount || 0);
+      modalLikeBtn.classList.toggle("liked", !!build.liked);
+      modalLikeBtn.setAttribute("aria-pressed", build.liked ? "true" : "false");
+      modalLikeBtn.setAttribute("aria-label", build.liked ? `Unlike build (${likeCount})` : `Like build (${likeCount})`);
+      modalLikeBtn.title = build.liked ? "Unlike" : "Like";
+      modalLikeCount.textContent = String(likeCount);
     }
 
     const confirmTitle = document.getElementById("confirmTitle");
@@ -1128,6 +1315,18 @@
         openInSsrApp(build.url);
       });
 
+      const likeBtn = document.createElement("button");
+      likeBtn.type = "button";
+      likeBtn.className = "like-btn" + (build.liked ? " liked" : "");
+      likeBtn.setAttribute("aria-pressed", build.liked ? "true" : "false");
+      likeBtn.setAttribute("aria-label", build.liked ? `Unlike (${build.likesCount || 0})` : `Like (${build.likesCount || 0})`);
+      likeBtn.title = build.liked ? "Unlike" : "Like";
+      likeBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="${build.liked ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-4.35-9.33-8.36C.8 9.45 2.4 5.5 6.2 5.1c2.1-.22 4.1.85 5.8 2.7 1.7-1.85 3.7-2.92 5.8-2.7 3.8.4 5.4 4.35 3.53 7.54C19 16.65 12 21 12 21z"/></svg><span>${Number(build.likesCount || 0)}</span>`;
+      likeBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        toggleLike(build.id);
+      });
+
       const copyBtn = document.createElement("button");
       copyBtn.type = "button";
       copyBtn.className = "mini-btn";
@@ -1140,7 +1339,7 @@
         showToast(ok ? "Link copied." : "Unable to copy.");
       });
 
-      actions.append(openBtn, copyBtn);
+      actions.append(openBtn, likeBtn, copyBtn);
       body.append(titleEl);
       if (shownTags.length) body.append(tagsWrap);
       body.append(actions);
@@ -1288,6 +1487,273 @@
       ioTextarea.value = builds.map((b) => b.url).join("\n");
     }
 
+    /* Auth */
+    function isAdminUser() {
+      return !!(currentUser && currentUser.role === "admin");
+    }
+    function setAuthStatus(text, isError = false) {
+      authStatus.textContent = text;
+      authStatus.classList.toggle("error", isError);
+    }
+    function setAuthMode(mode) {
+      authMode = mode === "register" ? "register" : "login";
+      const isReg = authMode === "register";
+      authTabLogin.classList.toggle("active", !isReg);
+      authTabLogin.setAttribute("aria-selected", String(!isReg));
+      authTabRegister.classList.toggle("active", isReg);
+      authTabRegister.setAttribute("aria-selected", String(isReg));
+      authPassword.setAttribute("autocomplete", isReg ? "new-password" : "current-password");
+      authSubmitBtn.textContent = isReg ? "Create Account" : "Sign In";
+      setAuthStatus("");
+    }
+    function updateAuthUi() {
+      const signedIn = !!currentUser;
+      const admin = isAdminUser();
+      accountLabel.textContent = signedIn ? (currentUser.username || "Account") : "Sign In";
+      accountBtn.classList.toggle("signed-in", signedIn);
+      accountBtn.classList.toggle("is-admin", admin);
+      accountBtn.title = signedIn ? `Signed in as ${currentUser.username}${admin ? " (admin)" : ""}` : "Sign In";
+      if (menuAdmin) menuAdmin.hidden = !admin;
+      if (authAdminBtn) authAdminBtn.hidden = !admin;
+      authLoggedOutView.hidden = signedIn;
+      authLoggedInView.hidden = !signedIn;
+      if (signedIn) {
+        authModalSub.textContent = "Signed in";
+        accountSummaryName.textContent = currentUser.username || "User";
+        accountSummaryRole.textContent = admin ? "Role: Admin" : `Role: ${currentUser.role || "user"}`;
+      } else {
+        authModalSub.textContent = "Sign in or create an account";
+      }
+    }
+    function openAuthModal() {
+      closeMenu();
+      setAuthStatus("");
+      updateAuthUi();
+      openDialog(authModal, currentUser ? authCloseBtn : authUsername);
+    }
+    function closeAuthModal() {
+      closeDialog(authModal);
+    }
+    async function fetchCurrentUser() {
+      try {
+        const { ok, data } = await apiFetch("/api/auth/me");
+        if (ok && data && data.user) {
+          currentUser = data.user;
+        } else if (ok && data && data.id && data.username) {
+          currentUser = data;
+        } else {
+          currentUser = null;
+        }
+      } catch {
+        currentUser = null;
+      }
+      updateAuthUi();
+      if (isAdminUser() && (window.location.pathname === "/admin" || window.location.hash === "#admin")) {
+        openAdminModal();
+      }
+    }
+
+    /* Report */
+    function setReportStatus(text, isError = false) {
+      reportStatus.textContent = text;
+      reportStatus.classList.toggle("error", isError);
+    }
+    function openReportModal(buildId) {
+      const build = findBuild(buildId);
+      if (!build) return;
+      reportingBuildId = build.id;
+      reportTargetText.textContent = `Reporting "${build.title}"`;
+      reportReason.value = "broken_link";
+      reportDetails.value = "";
+      setReportStatus("");
+      openDialog(reportModal, reportCloseBtn, modalReportBtn);
+    }
+    function closeReportModal() {
+      closeDialog(reportModal);
+      reportingBuildId = null;
+    }
+
+    /* Admin */
+    function setAdminStatus(text, isError = false) {
+      adminStatus.textContent = text;
+      adminStatus.classList.toggle("error", isError);
+    }
+    function setAdminTab(tab) {
+      adminTab = tab === "reports" ? "reports" : "quarantine";
+      const isRep = adminTab === "reports";
+      adminTabQuarantine.classList.toggle("active", !isRep);
+      adminTabQuarantine.setAttribute("aria-selected", String(!isRep));
+      adminTabReports.classList.toggle("active", isRep);
+      adminTabReports.setAttribute("aria-selected", String(isRep));
+      adminQuarantinePane.hidden = isRep;
+      adminReportsPane.hidden = !isRep;
+    }
+    async function adminAction(payload, successMsg) {
+      setAdminStatus("Working…");
+      try {
+        const { ok, status, data } = await apiFetch("/api/admin/actions", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        if (!ok) throw new Error(data.error || `Request failed (${status})`);
+        setAdminStatus(successMsg);
+        showToast(successMsg);
+        await loadAdminData();
+        await loadPostsFromApi();
+      } catch (err) {
+        setAdminStatus(err.message || "Admin action failed.", true);
+        showToast(err.message || "Admin action failed.", null, null, 4000, true);
+      }
+    }
+    function renderAdminQuarantine(items) {
+      adminQuarantinePane.innerHTML = "";
+      if (!items.length) {
+        const empty = document.createElement("p");
+        empty.className = "admin-empty";
+        empty.textContent = "No quarantined builds.";
+        adminQuarantinePane.appendChild(empty);
+        return;
+      }
+      for (const item of items) {
+        const row = document.createElement("div");
+        row.className = "admin-item";
+        const head = document.createElement("div");
+        head.className = "admin-item-head";
+        const info = document.createElement("div");
+        const title = document.createElement("p");
+        title.className = "admin-item-title";
+        title.textContent = item.post_title || titleFromAuthor(item.post_author_username) || `Post #${item.post_id}`;
+        const meta = document.createElement("p");
+        meta.className = "admin-item-meta";
+        meta.textContent = [
+          item.post_author_username ? `Author: ${item.post_author_username}` : "",
+          item.post_url || "",
+          item.post_report_count != null ? `Reports: ${item.post_report_count}` : "",
+        ].filter(Boolean).join(" · ");
+        info.append(title, meta);
+        head.appendChild(info);
+
+        const acts = document.createElement("div");
+        acts.className = "admin-item-actions";
+        const restoreBtn = document.createElement("button");
+        restoreBtn.type = "button";
+        restoreBtn.className = "btn-secondary";
+        restoreBtn.textContent = "Restore";
+        restoreBtn.addEventListener("click", () => adminAction({ action: "restore", post_id: item.post_id }, "Post restored."));
+
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "btn-danger";
+        removeBtn.textContent = "Remove";
+        removeBtn.addEventListener("click", () => adminAction({ action: "remove", post_id: item.post_id }, "Post removed."));
+
+        acts.append(restoreBtn, removeBtn);
+        if (item.post_author_id != null && !item.post_author_banned) {
+          const banBtn = document.createElement("button");
+          banBtn.type = "button";
+          banBtn.className = "btn-outline";
+          banBtn.textContent = "Ban User";
+          banBtn.addEventListener("click", () => adminAction({ action: "ban_user", target_user_id: item.post_author_id, post_id: item.post_id }, "User banned."));
+          acts.appendChild(banBtn);
+        }
+        row.append(head, acts);
+        adminQuarantinePane.appendChild(row);
+      }
+    }
+    function renderAdminReports(items) {
+      adminReportsPane.innerHTML = "";
+      if (!items.length) {
+        const empty = document.createElement("p");
+        empty.className = "admin-empty";
+        empty.textContent = "No open reports.";
+        adminReportsPane.appendChild(empty);
+        return;
+      }
+      for (const rep of items) {
+        const row = document.createElement("div");
+        row.className = "admin-item";
+        const head = document.createElement("div");
+        head.className = "admin-item-head";
+        const info = document.createElement("div");
+        const title = document.createElement("p");
+        title.className = "admin-item-title";
+        title.textContent = `Report #${rep.id}: ${rep.reason || "flagged"}`;
+        const meta = document.createElement("p");
+        meta.className = "admin-item-meta";
+        meta.textContent = [
+          rep.post_id != null ? `Post #${rep.post_id}` : "",
+          rep.post_title || "",
+          rep.post_status ? `Status: ${rep.post_status}` : "",
+          rep.reporter_username ? `By: ${rep.reporter_username}` : "",
+          rep.details || "",
+        ].filter(Boolean).join(" · ");
+        info.append(title, meta);
+        head.appendChild(info);
+
+        const acts = document.createElement("div");
+        acts.className = "admin-item-actions";
+        const dismissBtn = document.createElement("button");
+        dismissBtn.type = "button";
+        dismissBtn.className = "btn-outline";
+        dismissBtn.textContent = "Dismiss";
+        dismissBtn.addEventListener("click", () => adminAction({ action: "dismiss", report_id: rep.id }, "Report dismissed."));
+        acts.appendChild(dismissBtn);
+
+        if (rep.post_id != null) {
+          const removeBtn = document.createElement("button");
+          removeBtn.type = "button";
+          removeBtn.className = "btn-danger";
+          removeBtn.textContent = "Remove Post";
+          removeBtn.addEventListener("click", () => adminAction({ action: "remove", post_id: rep.post_id, report_id: rep.id }, "Post removed."));
+          acts.appendChild(removeBtn);
+        }
+        if (rep.post_author_id != null && !rep.post_author_banned) {
+          const banBtn = document.createElement("button");
+          banBtn.type = "button";
+          banBtn.className = "btn-danger";
+          banBtn.textContent = "Ban User";
+          banBtn.addEventListener("click", () => adminAction({ action: "ban_user", target_user_id: rep.post_author_id, post_id: rep.post_id, report_id: rep.id }, "User banned."));
+          acts.appendChild(banBtn);
+        }
+        row.append(head, acts);
+        adminReportsPane.appendChild(row);
+      }
+    }
+    async function loadAdminData() {
+      if (!isAdminUser()) return;
+      setAdminStatus("Loading moderation queue…");
+      try {
+        const res = await apiFetch("/api/admin/reports?status=all&limit=100");
+        if (!res.ok) throw new Error(res.data.error || `Failed (${res.status})`);
+        const allReports = Array.isArray(res.data.reports) ? res.data.reports : [];
+        const openReports = allReports.filter((r) => r.status === "open");
+        const quarantinedMap = new Map();
+        for (const r of allReports) {
+          if (r.post_status === "quarantined" && !quarantinedMap.has(r.post_id)) {
+            quarantinedMap.set(r.post_id, r);
+          }
+        }
+        renderAdminQuarantine([...quarantinedMap.values()]);
+        renderAdminReports(openReports);
+        setAdminStatus("");
+      } catch (err) {
+        setAdminStatus(err.message || "Could not load admin queue.", true);
+      }
+    }
+    function openAdminModal() {
+      if (!isAdminUser()) {
+        showToast("Admin access required.", null, null, 3500, true);
+        return;
+      }
+      closeMenu();
+      setAdminTab("quarantine");
+      openDialog(adminModal, adminCloseBtn);
+      loadAdminData();
+    }
+    function closeAdminModal() {
+      closeDialog(adminModal);
+    }
+
     /* Wiring */
     dialogClosers.set(modal, closeModal);
     dialogClosers.set(confirmModal, closeDeleteConfirm);
@@ -1295,6 +1761,99 @@
     dialogClosers.set(editModal, closeEditModal);
     dialogClosers.set(tagFilterModal, closeTagFilterModal);
     dialogClosers.set(ioModal, closeIoModal);
+    dialogClosers.set(authModal, closeAuthModal);
+    dialogClosers.set(reportModal, closeReportModal);
+    dialogClosers.set(adminModal, closeAdminModal);
+
+    accountBtn.addEventListener("click", openAuthModal);
+    authCloseBtn.addEventListener("click", closeAuthModal);
+    authModal.addEventListener("click", (e) => { if (e.target === authModal) closeAuthModal(); });
+    authTabLogin.addEventListener("click", () => setAuthMode("login"));
+    authTabRegister.addEventListener("click", () => setAuthMode("register"));
+    authAdminBtn.addEventListener("click", () => { closeAuthModal(); openAdminModal(); });
+    authForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const username = authUsername.value.trim();
+      const password = authPassword.value;
+      if (!username || !password) {
+        setAuthStatus("Enter username and password.", true);
+        return;
+      }
+      setAuthStatus(authMode === "register" ? "Creating account…" : "Signing in…");
+      authSubmitBtn.disabled = true;
+      try {
+        const endpoint = authMode === "register" ? "/api/auth/register" : "/api/auth/login";
+        const { ok, status, data } = await apiFetch(endpoint, {
+          method: "POST",
+          body: JSON.stringify({ username, password }),
+        });
+        if (!ok) {
+          throw new Error(data.error || `Authentication failed (${status})`);
+        }
+        if (data.token) setAuthToken(data.token);
+        currentUser = data.user || { username, role: data.role || "user" };
+        updateAuthUi();
+        authPassword.value = "";
+        closeAuthModal();
+        showToast(`Signed in as ${currentUser.username}.`);
+        await loadPostsFromApi();
+      } catch (err) {
+        setAuthStatus(err.message || "Could not sign in.", true);
+      } finally {
+        authSubmitBtn.disabled = false;
+      }
+    });
+    logoutBtn.addEventListener("click", async () => {
+      try { await apiFetch("/api/auth/logout", { method: "POST" }); } catch {}
+      setAuthToken("");
+      currentUser = null;
+      updateAuthUi();
+      closeAuthModal();
+      showToast("Signed out.");
+      loadPostsFromApi();
+    });
+
+    reportCloseBtn.addEventListener("click", closeReportModal);
+    reportCancelBtn.addEventListener("click", closeReportModal);
+    reportModal.addEventListener("click", (e) => { if (e.target === reportModal) closeReportModal(); });
+    reportForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!reportingBuildId) return;
+      setReportStatus("Submitting report…");
+      reportSubmitBtn.disabled = true;
+      try {
+        const { ok, status, data } = await apiFetch("/api/reports", {
+          method: "POST",
+          body: JSON.stringify({
+            post_id: reportingBuildId,
+            postId: reportingBuildId,
+            reason: reportReason.value,
+            details: reportDetails.value.trim(),
+          }),
+        });
+        if (status === 401) {
+          closeReportModal();
+          showToast("Sign in to submit a report.");
+          openAuthModal();
+          return;
+        }
+        if (!ok) throw new Error(data.error || `Report failed (${status})`);
+        closeReportModal();
+        showToast("Report submitted. Thank you.");
+      } catch (err) {
+        setReportStatus(err.message || "Could not submit report.", true);
+      } finally {
+        reportSubmitBtn.disabled = false;
+      }
+    });
+
+    adminCloseBtn.addEventListener("click", closeAdminModal);
+    adminModal.addEventListener("click", (e) => { if (e.target === adminModal) closeAdminModal(); });
+    adminTabQuarantine.addEventListener("click", () => setAdminTab("quarantine"));
+    adminTabReports.addEventListener("click", () => setAdminTab("reports"));
+    adminRefreshBtn.addEventListener("click", loadAdminData);
+    if (menuAdmin) menuAdmin.addEventListener("click", openAdminModal);
+
     addBuildBtn.addEventListener("click", openAddModal);
 
     menuRandom.addEventListener("click", () => {
@@ -1307,12 +1866,16 @@
     menuIO.addEventListener("click", openIoModal);
     menuClear.addEventListener("click", () => { closeMenu(); clearAllBuilds(); });
 
-    if (!["newest", "oldest", "authorAZ", "authorZA", "tagAZ", "recentOpen", "mostOpened"].includes(sortMode)) sortMode = "newest";
+    if (!["newest", "popular", "random", "oldest", "authorAZ", "authorZA", "tagAZ", "recentOpen", "mostOpened"].includes(sortMode)) sortMode = "newest";
     sortSelect.value = sortMode;
     sortSelect.addEventListener("change", () => {
       sortMode = sortSelect.value;
       try { localStorage.setItem(SORT_KEY, sortMode); } catch {}
-      renderBuilds();
+      if (["newest", "popular", "random"].includes(sortMode)) {
+        loadPostsFromApi().then((ok) => { if (!ok) renderBuilds(); });
+      } else {
+        renderBuilds();
+      }
     });
 
     searchInput.addEventListener("input", () => {
@@ -1352,6 +1915,12 @@
       showToast(ok ? "Link copied." : "Unable to copy.");
     };
     modalCopyBtn.addEventListener("click", copyActiveBuildLink);
+    modalLikeBtn.addEventListener("click", () => {
+      if (activeBuildId) toggleLike(activeBuildId);
+    });
+    modalReportBtn.addEventListener("click", () => {
+      if (activeBuildId) openReportModal(activeBuildId);
+    });
     modalUrlChip.addEventListener("click", copyActiveBuildLink);
     modalUrlChip.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); copyActiveBuildLink(); }
@@ -1382,13 +1951,21 @@
 
     editCloseBtn.addEventListener("click", closeEditModal);
     editModal.addEventListener("click", (e) => { if (e.target === editModal) closeEditModal(); });
-    editForm.addEventListener("submit", (e) => {
+    editForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const build = editingBuildId ? findBuild(editingBuildId) : null;
       if (!build) { closeEditModal(); return; }
+      const nextNotes = editNotesInput.value.trim();
+      const nextTags = sanitizeTags([...editSelectedTags]);
+      try {
+        await apiFetch(`/api/posts/${encodeURIComponent(build.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ notes: nextNotes, tags: nextTags }),
+        });
+      } catch {}
       build.title = titleFromAuthor(build.author);
-      build.notes = editNotesInput.value.trim();
-      build.tags = sanitizeTags([...editSelectedTags]);
+      build.notes = nextNotes;
+      build.tags = nextTags;
       saveBuilds();
       renderBuilds();
       if (activeBuildId === build.id) renderDetail(build);
@@ -1420,6 +1997,33 @@
         return;
       }
       newBuild.tags = sanitizeTags([...addSelectedTags]);
+
+      try {
+        const { ok, status, data } = await apiFetch("/api/posts", {
+          method: "POST",
+          body: JSON.stringify({
+            url: newBuild.url,
+            title: newBuild.title,
+            author: newBuild.author,
+            image: newBuild.image,
+            tags: newBuild.tags,
+            notes: newBuild.notes,
+          }),
+        });
+        if (status === 401) {
+          setAddStatus("Sign in to publish builds.", true);
+          showToast("Sign in to publish builds.");
+          openAuthModal();
+          return;
+        }
+        if (ok && data) {
+          const created = normalizeBuild(data.post || data, 0);
+          if (created) Object.assign(newBuild, created);
+        }
+      } catch {
+        // Offline / local fallback
+      }
+
       builds.unshift(newBuild);
       saveBuilds();
       renderBuilds();
@@ -1508,7 +2112,8 @@
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag) || e.ctrlKey || e.metaKey || e.altKey) return;
       const anyModalOpen = modal.classList.contains("open") || addModal.classList.contains("open")
         || editModal.classList.contains("open") || ioModal.classList.contains("open")
-        || tagFilterModal.classList.contains("open");
+        || tagFilterModal.classList.contains("open") || authModal.classList.contains("open")
+        || reportModal.classList.contains("open") || adminModal.classList.contains("open");
       if (anyModalOpen) return;
       if (e.key === "/") {
         e.preventDefault();
@@ -1520,3 +2125,5 @@
     });
 
     renderBuilds();
+    fetchCurrentUser();
+    loadPostsFromApi();
