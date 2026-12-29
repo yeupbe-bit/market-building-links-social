@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "market-building-links",
+  "name": "socialbuildmarket",
   "main": "src/index.ts",
   "compatibility_date": "2026-01-01",
   "observability": {
