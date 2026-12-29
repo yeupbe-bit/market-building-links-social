@@ -1,5 +1,6 @@
-    const WORKER_SCRAPE_BASE = "https://builder-market.yeupbe.workers.dev/scrape";
+    const WORKER_SCRAPE_BASE = "/api/scrape";
     const API_BASE = "";
+    const FEED_PAGE_SIZE = 20;
     const SORT_KEY = "ssr_builds_sort_v1";
     const FAVS_KEY = "ssr_favorites_v1";
     const OPEN_STATS_KEY = "ssr_open_stats_v1";
@@ -122,6 +123,27 @@
       if (!name || /staticshiftracing\.com/i.test(name)) return "Shared Build";
       return `${name}'s build`;
     }
+    function hasCarTag(tags) {
+      const list = Array.isArray(tags) ? tags : [...(tags || [])];
+      return list.some((t) => CAR_TAGS.includes(String(t || "").trim().replace(/\s+/g, " ").toUpperCase()));
+    }
+    function normalizeBuildAuthorName(raw) {
+      const val = String(raw || "").trim().replace(/\s+/g, " ");
+      if (!val || /^(?:www\.)?staticshiftracing\.com$/i.test(val)) return "";
+      return val;
+    }
+    function formatReportReason(reason) {
+      const labels = {
+        bad_link: "Broken or dead link",
+        spam: "Spam or duplicate",
+        scam: "Scam or misleading",
+        malware: "Malware or unsafe link",
+        nsfw_livery: "NSFW livery",
+        other: "Other",
+      };
+      const key = String(reason || "").trim().toLowerCase();
+      return labels[key] || (reason || "flagged");
+    }
 
     const FALLBACK_IMAGE =
       "data:image/svg+xml;utf8," +
@@ -137,6 +159,10 @@
 
     /* Element refs */
     const buildsGrid    = document.getElementById("buildsGrid");
+    const feedPagination = document.getElementById("feedPagination");
+    const pagePrevBtn   = document.getElementById("pagePrevBtn");
+    const pageInfo      = document.getElementById("pageInfo");
+    const pageNextBtn   = document.getElementById("pageNextBtn");
     const feedToolbar   = document.getElementById("feedToolbar");
     const feedTabNew    = document.getElementById("feedTabNew");
     const feedTabPopular = document.getElementById("feedTabPopular");
@@ -186,12 +212,16 @@
     const modalLikeBtn    = document.getElementById("modalLikeBtn");
     const modalLikeCount  = document.getElementById("modalLikeCount");
     const modalEditBtn    = document.getElementById("modalEditBtn");
+    const modalRefreshBtn = document.getElementById("modalRefreshBtn");
     const modalFavBtn     = document.getElementById("modalFavBtn");
     const modalReportBtn  = document.getElementById("modalReportBtn");
     const modalDeleteBtn  = document.getElementById("modalDeleteBtn");
 
     const confirmModal     = document.getElementById("confirmModal");
     const confirmText      = document.getElementById("confirmText");
+    const confirmBanAuthorWrap = document.getElementById("confirmBanAuthorWrap");
+    const confirmBanAuthorCheckbox = document.getElementById("confirmBanAuthorCheckbox");
+    const confirmBanAuthorLabel = document.getElementById("confirmBanAuthorLabel");
     const confirmCancelBtn = document.getElementById("confirmCancelBtn");
     const confirmOkBtn     = document.getElementById("confirmOkBtn");
 
@@ -218,6 +248,7 @@
 
     const ioModal     = document.getElementById("ioModal");
     const ioCloseBtn  = document.getElementById("ioCloseBtn");
+    const ioCarSelect = document.getElementById("ioCarSelect");
     const ioTextarea  = document.getElementById("ioTextarea");
     const exportBtn   = document.getElementById("exportBtn");
     const uploadBtn   = document.getElementById("uploadBtn");
@@ -258,10 +289,12 @@
     const adminCloseBtn       = document.getElementById("adminCloseBtn");
     const adminTabQuarantine  = document.getElementById("adminTabQuarantine");
     const adminTabReports     = document.getElementById("adminTabReports");
+    const adminTabBans        = document.getElementById("adminTabBans");
     const adminRefreshBtn     = document.getElementById("adminRefreshBtn");
     const adminStatus         = document.getElementById("adminStatus");
     const adminQuarantinePane = document.getElementById("adminQuarantinePane");
     const adminReportsPane    = document.getElementById("adminReportsPane");
+    const adminBansPane       = document.getElementById("adminBansPane");
 
     const toastStack  = document.getElementById("toastStack");
 
@@ -272,6 +305,10 @@
     let importing = false;
     let isLoadingBuilds = true;
     let buildsLoadError = "";
+    let currentPage = 1;
+    let totalPages = 1;
+    let totalBuilds = 0;
+    let hasMoreBuilds = false;
     let viewMode = "feed";
     let profileBuilds = [];
     let isLoadingProfile = false;
@@ -555,7 +592,8 @@
     function normalizeBuild(b, index) {
       const clean = parseStrictBuildUrl(b && (b.url || b.build_url));
       if (!clean) return null;
-      const author = ((b && (b.author || b.author_name || b.username)) || "").trim() || "www.staticshiftracing.com";
+      const author = ((b && (b.author || b.author_name)) || "").trim() || "www.staticshiftracing.com";
+      const username = (b && b.username) ? String(b.username).trim() : "";
       const createdTs = parseTimestampMs(b && b.created_at);
       const stats = openStatsMap[clean] || {};
       return {
@@ -563,6 +601,7 @@
         url: clean,
         title: (b && b.title) ? String(b.title).trim() || titleFromAuthor(author) : titleFromAuthor(author),
         author,
+        username,
         image: ((b && (b.image || b.image_url || b.thumbnail)) || "").trim() || FALLBACK_IMAGE,
         favorite: favoritesSet.has(clean) || !!(b && b.favorite),
         notes: (b && typeof (b.notes ?? b.description) === "string") ? (b.notes ?? b.description) : "",
@@ -591,13 +630,46 @@
       return "new";
     }
 
-    async function loadPostsFromApi() {
+    function renderPagination() {
+      if (!feedPagination) return;
+      const show = viewMode === "feed" && !isLoadingBuilds && builds.length > 0 && (totalPages > 1 || sortMode === "random");
+      feedPagination.hidden = !show;
+      if (!show) return;
+      if (sortMode === "random") {
+        if (pagePrevBtn) pagePrevBtn.hidden = true;
+        if (pageInfo) pageInfo.textContent = `Showing ${builds.length} random of ${totalBuilds} build${totalBuilds === 1 ? "" : "s"}`;
+        if (pageNextBtn) {
+          pageNextBtn.textContent = "Shuffle";
+          pageNextBtn.disabled = totalBuilds <= FEED_PAGE_SIZE;
+        }
+        return;
+      }
+      if (pagePrevBtn) {
+        pagePrevBtn.hidden = false;
+        pagePrevBtn.disabled = currentPage <= 1;
+      }
+      if (pageInfo) {
+        pageInfo.textContent = `Page ${currentPage} of ${totalPages} (${totalBuilds} build${totalBuilds === 1 ? "" : "s"})`;
+      }
+      if (pageNextBtn) {
+        pageNextBtn.textContent = "Next";
+        pageNextBtn.disabled = !hasMoreBuilds && currentPage >= totalPages;
+      }
+    }
+
+    async function loadPostsFromApi(targetPage) {
+      if (typeof targetPage === "number" && Number.isFinite(targetPage) && targetPage >= 1) {
+        currentPage = Math.trunc(targetPage);
+      }
       isLoadingBuilds = true;
       buildsLoadError = "";
       if (!builds.length) renderBuilds();
       try {
         const sort = apiSortParam(sortMode);
-        const { ok, status, data } = await apiFetch(`/api/posts?sort=${encodeURIComponent(sort)}&limit=50`);
+        const pageQuery = sort === "random" ? 1 : currentPage;
+        const { ok, status, data } = await apiFetch(
+          `/api/posts?sort=${encodeURIComponent(sort)}&limit=${FEED_PAGE_SIZE}&page=${encodeURIComponent(pageQuery)}`
+        );
         if (!ok) {
           throw new Error((data && data.error) || `Server error (${status})`);
         }
@@ -612,6 +684,10 @@
           if (norm) next.push(norm);
         }
         builds = next;
+        currentPage = Number(data.page) || pageQuery;
+        totalBuilds = typeof data.total === "number" ? data.total : next.length;
+        totalPages = Number(data.total_pages) || Math.max(1, Math.ceil(totalBuilds / FEED_PAGE_SIZE));
+        hasMoreBuilds = typeof data.has_more === "boolean" ? data.has_more : currentPage < totalPages;
         isLoadingBuilds = false;
         buildsLoadError = "";
         renderBuilds();
@@ -620,6 +696,9 @@
         isLoadingBuilds = false;
         buildsLoadError = (err && err.message) || "Could not load builds from server.";
         builds = [];
+        totalBuilds = 0;
+        totalPages = 1;
+        hasMoreBuilds = false;
         renderBuilds();
         return false;
       }
@@ -717,14 +796,19 @@
       }
       builds = builds.filter((b) => String(b.id) !== String(removed.id));
       profileBuilds = profileBuilds.filter((b) => String(b.id) !== String(removed.id));
-      renderBuilds();
+      totalBuilds = Math.max(0, totalBuilds - 1);
+      if (viewMode === "feed" && !builds.length && currentPage > 1) {
+        await loadPostsFromApi(currentPage - 1);
+      } else {
+        renderBuilds();
+      }
       if (viewMode === "profile") renderProfile();
       if (adminModal && adminModal.classList.contains("open")) loadAdminData();
       closeModal();
       showToast("Build deleted.");
     }
 
-    /* Scrape */
+    /* Cache-first metadata lookup via this Worker (never auto-triggered on page views/feed loads) */
     async function scrapeMetadata(cleanUrl) {
       const fallbackAuthor = "www.staticshiftracing.com";
       const fallbackTitle  = "Shared Build";
@@ -740,21 +824,21 @@
       };
       try {
         const endpoint = `${WORKER_SCRAPE_BASE}?url=${encodeURIComponent(cleanUrl)}`;
-        const response = await fetch(endpoint);
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok || data.error) {
-          throw new Error(data.error || `Request failed (${response.status})`);
-        }
-        if (data.status !== 200) {
-          throw new Error(data.status === 404 ? "Build not found (404)" : "Build data unavailable");
+        const { ok, status, data } = await apiFetch(endpoint);
+        if (!ok || data.error) {
+          const err = new Error(data.error || `Request failed (${status})`);
+          err.status = status;
+          err.code = data.code || "";
+          throw err;
         }
         const author = (data.author || data.author_name || "").trim() || fallbackAuthor;
-        const rawImg = data.image || data.image_url || data.thumbnail || data.og_image || data.preview_image || "";
+        const rawImg = data.imageUrl || data.image || data.image_url || data.thumbnail || data.og_image || data.preview_image || "";
         return {
           ...base,
-          title:  titleFromAuthor(author),
+          title: (data.title && String(data.title).trim()) || titleFromAuthor(author),
           author,
-          image:  String(rawImg).trim() || FALLBACK_IMAGE,
+          image: String(rawImg).trim() || FALLBACK_IMAGE,
+          cached: Boolean(data.cached),
         };
       } catch (err) {
         return {
@@ -763,30 +847,39 @@
           author: fallbackAuthor,
           image: FALLBACK_IMAGE,
           _error: err.message,
+          _status: err.status || 0,
+          _code: err.code || "",
         };
       }
     }
 
-    const rescrapeCache = new Map();
-    function rescrapeBuildImage(build, imgEl) {
-      if (!build || !build.url) return;
-      let p = rescrapeCache.get(build.url);
-      if (!p) {
-        p = scrapeMetadata(build.url)
-          .then((meta) => (meta && meta.image && meta.image !== FALLBACK_IMAGE ? meta.image : null))
-          .catch(() => null);
-        rescrapeCache.set(build.url, p);
+    /* Explicit refresh action for a single build (owner/admin only) */
+    async function refreshActiveBuild() {
+      if (!activeBuildId) return;
+      const build = findBuild(activeBuildId);
+      if (!build) return;
+      if (modalRefreshBtn) modalRefreshBtn.disabled = true;
+      showToast("Refreshing build info…");
+      try {
+        const { ok, status, data } = await apiFetch(`/api/posts/${encodeURIComponent(build.id)}/refresh`, {
+          method: "POST",
+        });
+        if (!ok) {
+          throw new Error((data && data.error) || `Could not refresh build (${status}).`);
+        }
+        if (data && data.post) {
+          const updated = normalizeBuild(data.post, 0);
+          if (updated) Object.assign(build, updated);
+        }
+        renderBuilds();
+        if (viewMode === "profile") renderProfile();
+        if (activeBuildId && String(activeBuildId) === String(build.id)) renderDetail(build);
+        showToast("Build info refreshed.");
+      } catch (err) {
+        showToast(err.message || "Could not refresh build info.", null, null, 4000, true);
+      } finally {
+        if (modalRefreshBtn) modalRefreshBtn.disabled = false;
       }
-      p.then((freshImg) => {
-        if (!freshImg) return;
-        build.image = freshImg;
-        if (imgEl && document.contains(imgEl)) {
-          imgEl.src = freshImg;
-        }
-        if (activeBuildId && String(activeBuildId) === String(build.id) && modalImg) {
-          modalImg.src = freshImg;
-        }
-      });
     }
 
     /* Menu */
@@ -1107,15 +1200,15 @@
       modalImg.onerror = () => {
         modalImg.onerror = null;
         modalImg.src = FALLBACK_IMAGE;
-        rescrapeBuildImage(build, modalImg);
       };
-      if (!build.image || build.image === FALLBACK_IMAGE) {
-        rescrapeBuildImage(build, modalImg);
-      }
       modalTitle.textContent = build.title;
-      const postedBy = build.username || build.author;
-      if (postedBy) {
-        modalAuthor.textContent = `Posted by @${postedBy}`;
+      const authorParts = [];
+      const scrapedAuthor = normalizeBuildAuthorName(build.author);
+      if (scrapedAuthor) authorParts.push(`Build by ${scrapedAuthor}`);
+      if (build.username) authorParts.push(`Posted by @${build.username}`);
+      else if (!scrapedAuthor && build.author) authorParts.push(`Posted by @${build.author}`);
+      if (authorParts.length) {
+        modalAuthor.textContent = authorParts.join(" · ");
         modalAuthor.hidden = false;
       } else {
         modalAuthor.textContent = "";
@@ -1152,16 +1245,27 @@
 
       const canModify = !!(currentUser && (isAdminUser() || (build.userId != null && Number(build.userId) === Number(currentUser.id))));
       modalEditBtn.hidden = !canModify;
+      if (modalRefreshBtn) modalRefreshBtn.hidden = !canModify;
       modalDeleteBtn.hidden = !canModify;
     }
 
     const confirmTitle = document.getElementById("confirmTitle");
     let confirmAction = null;
-    function openConfirm({ title, text, okLabel, opener, onConfirm }) {
+    function openConfirm({ title, text, okLabel, opener, banAuthorName, onConfirm }) {
       confirmTitle.textContent = title;
       confirmText.textContent = text;
       confirmOkBtn.textContent = okLabel;
-      confirmAction = onConfirm;
+      const cleanAuthor = normalizeBuildAuthorName(banAuthorName);
+      if (confirmBanAuthorWrap && confirmBanAuthorCheckbox && confirmBanAuthorLabel) {
+        confirmBanAuthorCheckbox.checked = false;
+        if (cleanAuthor) {
+          confirmBanAuthorLabel.textContent = `Also ban build author "${cleanAuthor}" (blocks future builds from this staticshiftracing.com author; reversible in Admin → Bans).`;
+          confirmBanAuthorWrap.hidden = false;
+        } else {
+          confirmBanAuthorWrap.hidden = true;
+        }
+      }
+      confirmAction = () => onConfirm({ banBuildAuthor: Boolean(confirmBanAuthorCheckbox && !confirmBanAuthorWrap.hidden && confirmBanAuthorCheckbox.checked) });
       openDialog(confirmModal, confirmCancelBtn, opener);
     }
     function openDeleteConfirm() {
@@ -1177,6 +1281,8 @@
     }
     function closeDeleteConfirm() {
       confirmAction = null;
+      if (confirmBanAuthorWrap) confirmBanAuthorWrap.hidden = true;
+      if (confirmBanAuthorCheckbox) confirmBanAuthorCheckbox.checked = false;
       closeDialog(confirmModal);
     }
 
@@ -1324,11 +1430,7 @@
       img.onerror = () => {
         img.onerror = null;
         img.src = FALLBACK_IMAGE;
-        rescrapeBuildImage(build, img);
       };
-      if (!build.image || build.image === FALLBACK_IMAGE) {
-        rescrapeBuildImage(build, img);
-      }
 
       const star = document.createElement("button");
       star.type = "button";
@@ -1462,6 +1564,7 @@
           "Loading community builds…",
           "Fetching the latest builds from the server."
         ));
+        renderPagination();
         return;
       }
 
@@ -1471,8 +1574,9 @@
           "Unable to load builds",
           buildsLoadError,
           "Retry",
-          loadPostsFromApi
+          () => loadPostsFromApi(currentPage)
         ));
+        renderPagination();
         return;
       }
 
@@ -1484,6 +1588,7 @@
           "Add a build",
           openAddModal
         ));
+        renderPagination();
         return;
       }
 
@@ -1495,12 +1600,14 @@
           "Clear filters",
           clearAllFilters
         ));
+        renderPagination();
         return;
       }
 
       const frag = document.createDocumentFragment();
       for (const build of visible) frag.appendChild(createCard(build));
       buildsGrid.appendChild(frag);
+      renderPagination();
     }
 
     /* Clipboard */
@@ -1529,6 +1636,12 @@
         setIoStatus("Sign in to import builds to the community.", true);
         showToast("Sign in to import builds.");
         openAuthModal();
+        return;
+      }
+      const selectedCar = ioCarSelect ? String(ioCarSelect.value || "").trim() : "";
+      if (!hasCarTag([selectedCar])) {
+        setIoStatus("Please select a Car category tag before importing builds.", true);
+        showToast("Select a Car category tag first.", null, null, 4000, true);
         return;
       }
       const rawLinks = extractLinksFromInput(rawText);
@@ -1564,32 +1677,29 @@
       exportBtn.disabled = true;
       uploadBtn.disabled = true;
 
-      let added = 0, failed = 0, authStopped = false;
+      let added = 0, failed = 0, banned = 0, authStopped = false;
       const total = toAdd.length;
 
       for (let i = 0; i < toAdd.length; i++) {
         const clean = toAdd[i];
         setIoStatus(`Publishing ${i + 1}/${total}...`);
-        const meta = await scrapeMetadata(clean);
-        if (meta._error) {
-          failed++;
-          continue;
-        }
         try {
+          // Single cache-first POST /api/posts request checks build_cache before scraping and enforces banned authors
           const { ok, status, data } = await apiFetch("/api/posts", {
             method: "POST",
             body: JSON.stringify({
-              url: meta.url,
-              title: meta.title,
-              author_name: meta.author,
-              image_url: meta.image === FALLBACK_IMAGE ? "" : meta.image,
-              tags: [],
+              url: clean,
+              tags: [selectedCar],
               notes: "",
             }),
           });
           if (status === 401) {
             authStopped = true;
             break;
+          }
+          if (status === 403 && data && data.code === "AUTHOR_BANNED") {
+            banned++;
+            continue;
           }
           if (status === 409) {
             dupExisting++;
@@ -1599,12 +1709,7 @@
             failed++;
             continue;
           }
-          const created = normalizeBuild(data.post || data, 0);
-          if (created) {
-            builds.unshift(created);
-            added++;
-            renderBuilds();
-          }
+          added++;
         } catch {
           failed++;
         }
@@ -1621,13 +1726,19 @@
         return;
       }
 
+      if (added > 0) {
+        await loadPostsFromApi(1);
+      }
+
       const parts = [];
       parts.push(`Published ${added} build${added === 1 ? "" : "s"}`);
+      if (banned) parts.push(`${banned} blocked (banned author)`);
       if (failed) parts.push(`${failed} failed`);
       if (invalid) parts.push(`${invalid} invalid`);
       if (dupExisting) parts.push(`${dupExisting} already posted`);
       if (dupInput) parts.push(`${dupInput} duplicates in input`);
       setIoStatus(parts.join(" · "));
+      if (banned) showToast(`${banned} link${banned === 1 ? "" : "s"} skipped (banned build author).`, null, null, 5000, true);
       if (failed) showToast(`${failed} link${failed === 1 ? "" : "s"} failed to publish.`, null, null, 5000, true);
       ioTextarea.value = builds.map((b) => b.url).join("\n");
     }
@@ -1747,6 +1858,7 @@
       viewMode = "profile";
       if (feedToolbar) feedToolbar.hidden = true;
       if (buildsGrid) buildsGrid.hidden = true;
+      if (feedPagination) feedPagination.hidden = true;
       if (profileView) profileView.hidden = false;
       syncFeedTabs();
       loadProfilePosts();
@@ -1838,14 +1950,23 @@
       adminStatus.classList.toggle("error", isError);
     }
     function setAdminTab(tab) {
-      adminTab = tab === "reports" ? "reports" : "quarantine";
+      if (tab === "reports") adminTab = "reports";
+      else if (tab === "bans") adminTab = "bans";
+      else adminTab = "quarantine";
+      const isQ = adminTab === "quarantine";
       const isRep = adminTab === "reports";
-      adminTabQuarantine.classList.toggle("active", !isRep);
-      adminTabQuarantine.setAttribute("aria-selected", String(!isRep));
+      const isBans = adminTab === "bans";
+      adminTabQuarantine.classList.toggle("active", isQ);
+      adminTabQuarantine.setAttribute("aria-selected", String(isQ));
       adminTabReports.classList.toggle("active", isRep);
       adminTabReports.setAttribute("aria-selected", String(isRep));
-      adminQuarantinePane.hidden = isRep;
+      if (adminTabBans) {
+        adminTabBans.classList.toggle("active", isBans);
+        adminTabBans.setAttribute("aria-selected", String(isBans));
+      }
+      adminQuarantinePane.hidden = !isQ;
       adminReportsPane.hidden = !isRep;
+      if (adminBansPane) adminBansPane.hidden = !isBans;
     }
     async function adminAction(payload, successMsg) {
       setAdminStatus("Working…");
@@ -1855,10 +1976,14 @@
           body: JSON.stringify(payload),
         });
         if (!ok) throw new Error(data.error || `Request failed (${status})`);
-        setAdminStatus(successMsg);
-        showToast(successMsg);
+        const msg =
+          payload.action === "remove" && data && data.banned_author
+            ? `Post removed and build author "${data.banned_author}" banned.`
+            : successMsg;
+        setAdminStatus(msg);
+        showToast(msg);
         await loadAdminData();
-        await loadPostsFromApi();
+        await loadPostsFromApi(currentPage);
       } catch (err) {
         setAdminStatus(err.message || "Admin action failed.", true);
         showToast(err.message || "Admin action failed.", null, null, 4000, true);
@@ -1897,6 +2022,29 @@
       }
       openModal(build, opener);
     }
+    function confirmRemoveReportedPost(item, opener, reportId) {
+      const buildAuthor = normalizeBuildAuthorName(item.post_author_name);
+      const alreadyBanned = Boolean(item.post_build_author_banned);
+      openConfirm({
+        title: "Remove this build?",
+        text: `Post #${item.post_id}${item.post_title ? ` ("${item.post_title}")` : ""} will be removed from the community hub.`,
+        okLabel: "Remove Post",
+        opener,
+        banAuthorName: alreadyBanned ? "" : buildAuthor,
+        onConfirm: ({ banBuildAuthor }) => {
+          const payload = {
+            action: "remove",
+            post_id: item.post_id,
+            report_id: reportId ?? null,
+          };
+          if (banBuildAuthor && buildAuthor) {
+            payload.ban_build_author = true;
+            payload.author_name = buildAuthor;
+          }
+          adminAction(payload, "Post removed.");
+        },
+      });
+    }
     function renderAdminQuarantine(items) {
       adminQuarantinePane.innerHTML = "";
       if (!items.length) {
@@ -1907,6 +2055,7 @@
         return;
       }
       for (const item of items) {
+        const buildAuthor = normalizeBuildAuthorName(item.post_author_name);
         const row = document.createElement("div");
         row.className = "admin-item";
         const head = document.createElement("div");
@@ -1914,11 +2063,12 @@
         const info = document.createElement("div");
         const title = document.createElement("p");
         title.className = "admin-item-title";
-        title.textContent = item.post_title || titleFromAuthor(item.post_author_username) || `Post #${item.post_id}`;
+        title.textContent = item.post_title || titleFromAuthor(item.post_author_name || item.post_author_username) || `Post #${item.post_id}`;
         const meta = document.createElement("p");
         meta.className = "admin-item-meta";
         meta.textContent = [
-          item.post_author_username ? `Author: ${item.post_author_username}` : "",
+          buildAuthor ? `Build author: ${buildAuthor}${item.post_build_author_banned ? " (banned)" : ""}` : "",
+          item.post_author_username ? `Poster: @${item.post_author_username}${item.post_author_banned ? " (banned)" : ""}` : "",
           item.post_url || "",
           item.post_report_count != null ? `Reports: ${item.post_report_count}` : "",
         ].filter(Boolean).join(" · ");
@@ -1943,16 +2093,36 @@
         removeBtn.type = "button";
         removeBtn.className = "btn-danger";
         removeBtn.textContent = "Remove";
-        removeBtn.addEventListener("click", () => adminAction({ action: "remove", post_id: item.post_id }, "Post removed."));
+        removeBtn.addEventListener("click", () => confirmRemoveReportedPost(item, removeBtn, null));
 
         acts.append(viewBtn, restoreBtn, removeBtn);
-        if (item.post_author_id != null && !item.post_author_banned) {
-          const banBtn = document.createElement("button");
-          banBtn.type = "button";
-          banBtn.className = "btn-outline";
-          banBtn.textContent = "Ban User";
-          banBtn.addEventListener("click", () => adminAction({ action: "ban_user", target_user_id: item.post_author_id, post_id: item.post_id }, "User banned."));
-          acts.appendChild(banBtn);
+        if (buildAuthor) {
+          const authorBtn = document.createElement("button");
+          authorBtn.type = "button";
+          authorBtn.className = item.post_build_author_banned ? "btn-outline" : "btn-danger";
+          authorBtn.textContent = item.post_build_author_banned ? "Unban Build Author" : "Ban Build Author";
+          authorBtn.addEventListener("click", () => {
+            if (item.post_build_author_banned) {
+              adminAction({ action: "unban_author", author_name: buildAuthor, post_id: item.post_id }, `Unbanned build author "${buildAuthor}".`);
+            } else {
+              adminAction({ action: "ban_author", author_name: buildAuthor, post_id: item.post_id }, `Banned build author "${buildAuthor}".`);
+            }
+          });
+          acts.appendChild(authorBtn);
+        }
+        if (item.post_author_id != null) {
+          const userBtn = document.createElement("button");
+          userBtn.type = "button";
+          userBtn.className = "btn-outline";
+          userBtn.textContent = item.post_author_banned ? "Unban User" : "Ban User";
+          userBtn.addEventListener("click", () => {
+            if (item.post_author_banned) {
+              adminAction({ action: "unban_user", target_user_id: item.post_author_id, post_id: item.post_id }, "User unbanned.");
+            } else {
+              adminAction({ action: "ban_user", target_user_id: item.post_author_id, post_id: item.post_id }, "User banned.");
+            }
+          });
+          acts.appendChild(userBtn);
         }
         row.append(head, acts);
         adminQuarantinePane.appendChild(row);
@@ -1968,6 +2138,7 @@
         return;
       }
       for (const rep of items) {
+        const buildAuthor = normalizeBuildAuthorName(rep.post_author_name);
         const row = document.createElement("div");
         row.className = "admin-item";
         const head = document.createElement("div");
@@ -1975,15 +2146,17 @@
         const info = document.createElement("div");
         const title = document.createElement("p");
         title.className = "admin-item-title";
-        title.textContent = `Report #${rep.id}: ${rep.reason || "flagged"}`;
+        title.textContent = `Report #${rep.id}: ${formatReportReason(rep.reason)}`;
         const meta = document.createElement("p");
         meta.className = "admin-item-meta";
         meta.textContent = [
           rep.post_id != null ? `Post #${rep.post_id}` : "",
           rep.post_title || "",
+          buildAuthor ? `Build author: ${buildAuthor}${rep.post_build_author_banned ? " (banned)" : ""}` : "",
+          rep.post_author_username ? `Poster: @${rep.post_author_username}${rep.post_author_banned ? " (banned)" : ""}` : "",
           rep.post_url || "",
           rep.post_status ? `Status: ${rep.post_status}` : "",
-          rep.reporter_username ? `By: ${rep.reporter_username}` : "",
+          rep.reporter_username ? `Reported by: @${rep.reporter_username}` : "",
           rep.details || "",
         ].filter(Boolean).join(" · ");
         info.append(title, meta);
@@ -2011,28 +2184,165 @@
           removeBtn.type = "button";
           removeBtn.className = "btn-danger";
           removeBtn.textContent = "Remove Post";
-          removeBtn.addEventListener("click", () => adminAction({ action: "remove", post_id: rep.post_id, report_id: rep.id }, "Post removed."));
+          removeBtn.addEventListener("click", () => confirmRemoveReportedPost(rep, removeBtn, rep.id));
           acts.appendChild(removeBtn);
         }
-        if (rep.post_author_id != null && !rep.post_author_banned) {
-          const banBtn = document.createElement("button");
-          banBtn.type = "button";
-          banBtn.className = "btn-danger";
-          banBtn.textContent = "Ban User";
-          banBtn.addEventListener("click", () => adminAction({ action: "ban_user", target_user_id: rep.post_author_id, post_id: rep.post_id, report_id: rep.id }, "User banned."));
-          acts.appendChild(banBtn);
+        if (buildAuthor) {
+          const authorBtn = document.createElement("button");
+          authorBtn.type = "button";
+          authorBtn.className = rep.post_build_author_banned ? "btn-outline" : "btn-danger";
+          authorBtn.textContent = rep.post_build_author_banned ? "Unban Build Author" : "Ban Build Author";
+          authorBtn.addEventListener("click", () => {
+            if (rep.post_build_author_banned) {
+              adminAction({ action: "unban_author", author_name: buildAuthor, post_id: rep.post_id, report_id: rep.id }, `Unbanned build author "${buildAuthor}".`);
+            } else {
+              adminAction({ action: "ban_author", author_name: buildAuthor, post_id: rep.post_id, report_id: rep.id }, `Banned build author "${buildAuthor}".`);
+            }
+          });
+          acts.appendChild(authorBtn);
+        }
+        if (rep.post_author_id != null) {
+          const userBtn = document.createElement("button");
+          userBtn.type = "button";
+          userBtn.className = rep.post_author_banned ? "btn-outline" : "btn-danger";
+          userBtn.textContent = rep.post_author_banned ? "Unban User" : "Ban User";
+          userBtn.addEventListener("click", () => {
+            if (rep.post_author_banned) {
+              adminAction({ action: "unban_user", target_user_id: rep.post_author_id, post_id: rep.post_id, report_id: rep.id }, "User unbanned.");
+            } else {
+              adminAction({ action: "ban_user", target_user_id: rep.post_author_id, post_id: rep.post_id, report_id: rep.id }, "User banned.");
+            }
+          });
+          acts.appendChild(userBtn);
         }
         row.append(head, acts);
         adminReportsPane.appendChild(row);
+      }
+    }
+    function renderAdminBans(bannedAuthors, bannedUsers) {
+      if (!adminBansPane) return;
+      adminBansPane.innerHTML = "";
+
+      const authorHeading = document.createElement("p");
+      authorHeading.className = "admin-section-title";
+      authorHeading.textContent = `Banned Build Authors (${bannedAuthors.length})`;
+      adminBansPane.appendChild(authorHeading);
+
+      const banForm = document.createElement("form");
+      banForm.className = "admin-ban-form";
+      const authorInput = document.createElement("input");
+      authorInput.type = "text";
+      authorInput.className = "text-input";
+      authorInput.placeholder = "staticshiftracing.com author name…";
+      authorInput.maxLength = 80;
+      const banBtn = document.createElement("button");
+      banBtn.type = "submit";
+      banBtn.className = "btn-danger";
+      banBtn.textContent = "Ban Author";
+      banForm.append(authorInput, banBtn);
+      banForm.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const name = normalizeBuildAuthorName(authorInput.value);
+        if (!name) {
+          setAdminStatus("Enter a valid build author name to ban.", true);
+          return;
+        }
+        adminAction({ action: "ban_author", author_name: name }, `Banned build author "${name}".`);
+      });
+      adminBansPane.appendChild(banForm);
+
+      if (!bannedAuthors.length) {
+        const empty = document.createElement("p");
+        empty.className = "admin-empty";
+        empty.textContent = "No banned build authors.";
+        adminBansPane.appendChild(empty);
+      } else {
+        for (const ba of bannedAuthors) {
+          const row = document.createElement("div");
+          row.className = "admin-item";
+          const head = document.createElement("div");
+          head.className = "admin-item-head";
+          const info = document.createElement("div");
+          const title = document.createElement("p");
+          title.className = "admin-item-title";
+          title.textContent = ba.author_name;
+          const meta = document.createElement("p");
+          meta.className = "admin-item-meta";
+          meta.textContent = [
+            ba.reason || "No reason provided",
+            ba.banned_by_username ? `By: @${ba.banned_by_username}` : "",
+            ba.banned_at ? formatDate(parseTimestampMs(ba.banned_at)) : "",
+          ].filter(Boolean).join(" · ");
+          info.append(title, meta);
+          head.appendChild(info);
+
+          const acts = document.createElement("div");
+          acts.className = "admin-item-actions";
+          const unbanBtn = document.createElement("button");
+          unbanBtn.type = "button";
+          unbanBtn.className = "btn-secondary";
+          unbanBtn.textContent = "Unban Author";
+          unbanBtn.addEventListener("click", () =>
+            adminAction({ action: "unban_author", banned_author_id: ba.id, author_name: ba.author_name }, `Unbanned build author "${ba.author_name}".`)
+          );
+          acts.appendChild(unbanBtn);
+          row.append(head, acts);
+          adminBansPane.appendChild(row);
+        }
+      }
+
+      const userHeading = document.createElement("p");
+      userHeading.className = "admin-section-title";
+      userHeading.textContent = `Banned Site Users (${bannedUsers.length})`;
+      adminBansPane.appendChild(userHeading);
+
+      if (!bannedUsers.length) {
+        const empty = document.createElement("p");
+        empty.className = "admin-empty";
+        empty.textContent = "No banned site users.";
+        adminBansPane.appendChild(empty);
+      } else {
+        for (const u of bannedUsers) {
+          const row = document.createElement("div");
+          row.className = "admin-item";
+          const head = document.createElement("div");
+          head.className = "admin-item-head";
+          const info = document.createElement("div");
+          const title = document.createElement("p");
+          title.className = "admin-item-title";
+          title.textContent = `@${u.username}`;
+          const meta = document.createElement("p");
+          meta.className = "admin-item-meta";
+          meta.textContent = u.banned_at ? `Banned ${formatDate(parseTimestampMs(u.banned_at))}` : "Banned";
+          info.append(title, meta);
+          head.appendChild(info);
+
+          const acts = document.createElement("div");
+          acts.className = "admin-item-actions";
+          const unbanBtn = document.createElement("button");
+          unbanBtn.type = "button";
+          unbanBtn.className = "btn-secondary";
+          unbanBtn.textContent = "Unban User";
+          unbanBtn.addEventListener("click", () =>
+            adminAction({ action: "unban_user", target_user_id: u.id }, `Unbanned @${u.username}.`)
+          );
+          acts.appendChild(unbanBtn);
+          row.append(head, acts);
+          adminBansPane.appendChild(row);
+        }
       }
     }
     async function loadAdminData() {
       if (!isAdminUser()) return;
       setAdminStatus("Loading moderation queue…");
       try {
-        const res = await apiFetch("/api/admin/reports?status=all&limit=100");
-        if (!res.ok) throw new Error(res.data.error || `Failed (${res.status})`);
-        const allReports = Array.isArray(res.data.reports) ? res.data.reports : [];
+        const [reportsRes, bansRes] = await Promise.all([
+          apiFetch("/api/admin/reports?status=all&limit=100"),
+          apiFetch("/api/admin/bans"),
+        ]);
+        if (!reportsRes.ok) throw new Error(reportsRes.data.error || `Failed (${reportsRes.status})`);
+        if (!bansRes.ok) throw new Error(bansRes.data.error || `Failed (${bansRes.status})`);
+        const allReports = Array.isArray(reportsRes.data.reports) ? reportsRes.data.reports : [];
         const openReports = allReports.filter((r) => r.status === "open");
         const quarantinedMap = new Map();
         for (const r of allReports) {
@@ -2042,6 +2352,10 @@
         }
         renderAdminQuarantine([...quarantinedMap.values()]);
         renderAdminReports(openReports);
+        renderAdminBans(
+          Array.isArray(bansRes.data.banned_authors) ? bansRes.data.banned_authors : [],
+          Array.isArray(bansRes.data.banned_users) ? bansRes.data.banned_users : []
+        );
         setAdminStatus("");
       } catch (err) {
         setAdminStatus(err.message || "Could not load admin queue.", true);
@@ -2128,18 +2442,39 @@
 
     function selectFeedSort(mode) {
       sortMode = mode;
+      currentPage = 1;
       try { localStorage.setItem(SORT_KEY, sortMode); } catch {}
       if (viewMode === "profile") {
         closeProfileView();
       } else {
         syncFeedTabs();
       }
-      loadPostsFromApi();
+      loadPostsFromApi(1);
     }
     if (feedTabNew) feedTabNew.addEventListener("click", () => selectFeedSort("newest"));
     if (feedTabPopular) feedTabPopular.addEventListener("click", () => selectFeedSort("popular"));
     if (feedTabRandom) feedTabRandom.addEventListener("click", () => selectFeedSort("random"));
     if (feedTabProfile) feedTabProfile.addEventListener("click", openProfileView);
+
+    if (pagePrevBtn) {
+      pagePrevBtn.addEventListener("click", () => {
+        if (currentPage <= 1) return;
+        loadPostsFromApi(currentPage - 1);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    }
+    if (pageNextBtn) {
+      pageNextBtn.addEventListener("click", () => {
+        if (sortMode === "random") {
+          loadPostsFromApi(1);
+          window.scrollTo({ top: 0, behavior: "smooth" });
+          return;
+        }
+        if (currentPage >= totalPages && !hasMoreBuilds) return;
+        loadPostsFromApi(currentPage + 1);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    }
 
     reportCloseBtn.addEventListener("click", closeReportModal);
     reportCancelBtn.addEventListener("click", closeReportModal);
@@ -2179,6 +2514,7 @@
     adminModal.addEventListener("click", (e) => { if (e.target === adminModal) closeAdminModal(); });
     adminTabQuarantine.addEventListener("click", () => setAdminTab("quarantine"));
     adminTabReports.addEventListener("click", () => setAdminTab("reports"));
+    if (adminTabBans) adminTabBans.addEventListener("click", () => setAdminTab("bans"));
     adminRefreshBtn.addEventListener("click", loadAdminData);
     if (menuAdmin) menuAdmin.addEventListener("click", openAdminModal);
 
@@ -2194,6 +2530,15 @@
     menuIO.addEventListener("click", openIoModal);
 
     if (!["newest", "popular", "random"].includes(sortMode)) sortMode = "newest";
+
+    if (ioCarSelect) {
+      for (const car of CAR_TAGS) {
+        const opt = document.createElement("option");
+        opt.value = car;
+        opt.textContent = car;
+        ioCarSelect.appendChild(opt);
+      }
+    }
 
     searchInput.addEventListener("input", () => {
       searchQuery = searchInput.value.trim().toLowerCase();
@@ -2246,6 +2591,9 @@
     modalEditBtn.addEventListener("click", () => {
       if (activeBuildId) openEditModal(activeBuildId);
     });
+    if (modalRefreshBtn) {
+      modalRefreshBtn.addEventListener("click", refreshActiveBuild);
+    }
     modalFavBtn.addEventListener("click", () => {
       const build = activeBuildId ? findBuild(activeBuildId) : null;
       if (!build) return;
@@ -2262,8 +2610,8 @@
     confirmModal.addEventListener("click", (e) => { if (e.target === confirmModal) closeDeleteConfirm(); });
     confirmOkBtn.addEventListener("click", () => {
       const action = confirmAction;
-      closeDeleteConfirm();
       if (action) action();
+      closeDeleteConfirm();
     });
 
     addCloseBtn.addEventListener("click", closeAddModal);
@@ -2315,9 +2663,22 @@
     /* Add build */
     buildForm.addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (!currentUser) {
+        setAddStatus("Sign in to publish builds.", true);
+        showToast("Sign in to publish builds.");
+        openAuthModal();
+        return;
+      }
       const cleanUrl = parseStrictBuildUrl(buildUrlInput.value);
       if (!cleanUrl) {
         setAddStatus("Only staticshiftracing.com/b/####/ links are allowed.", true);
+        return;
+      }
+      const selectedTags = sanitizeTags([...addSelectedTags]);
+      if (!hasCarTag(selectedTags)) {
+        const msg = "Please select a Car category tag before submitting this build.";
+        setAddStatus(msg, true);
+        showToast(msg, null, null, 4000, true);
         return;
       }
       if (builds.some((b) => parseStrictBuildUrl(b.url) === cleanUrl)) {
@@ -2325,26 +2686,16 @@
         return;
       }
 
-      setAddStatus("Fetching build info…");
-      const newBuild = await scrapeMetadata(cleanUrl);
-      if (newBuild._error) {
-        setAddStatus(newBuild._error, true);
-        showToast(newBuild._error, null, null, 4000, true);
-        return;
-      }
-      newBuild.tags = sanitizeTags([...addSelectedTags]);
-
       setAddStatus("Publishing build…");
+      let createdTitle = "build";
       try {
+        // Single cache-first POST /api/posts checks buildId cache before scraping and enforces banned authors
         const { ok, status, data } = await apiFetch("/api/posts", {
           method: "POST",
           body: JSON.stringify({
-            url: newBuild.url,
-            title: newBuild.title,
-            author_name: newBuild.author,
-            image_url: newBuild.image === FALLBACK_IMAGE ? "" : newBuild.image,
-            tags: newBuild.tags,
-            notes: newBuild.notes,
+            url: cleanUrl,
+            tags: selectedTags,
+            notes: "",
           }),
         });
         if (status === 401) {
@@ -2356,12 +2707,12 @@
         if (!ok) {
           const msg = (data && data.error) || `Could not publish build (${status}).`;
           setAddStatus(msg, true);
-          showToast(msg, null, null, 4000, true);
+          showToast(msg, null, null, 5000, true);
           return;
         }
-        if (data) {
-          const created = normalizeBuild(data.post || data, 0);
-          if (created) Object.assign(newBuild, created);
+        if (data && data.post) {
+          const created = normalizeBuild(data.post, 0);
+          if (created) createdTitle = created.title;
         }
       } catch {
         setAddStatus("Could not reach the server. Please try again.", true);
@@ -2369,12 +2720,13 @@
         return;
       }
 
-      builds.unshift(newBuild);
-      renderBuilds();
+      await loadPostsFromApi(1);
+      if (viewMode === "profile") loadProfilePosts();
 
-      setAddStatus(`Added "${newBuild.title}".`);
-      showToast(`Added "${newBuild.title}".`);
+      setAddStatus(`Added "${createdTitle}".`);
+      showToast(`Added "${createdTitle}".`);
       buildUrlInput.value = "";
+      addSelectedTags = new Set();
       setTimeout(closeAddModal, 700);
     });
 

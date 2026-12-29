@@ -49,6 +49,32 @@ CREATE INDEX IF NOT EXISTS idx_posts_popular ON posts (status, like_count DESC, 
 -- Index for user's own posts
 CREATE INDEX IF NOT EXISTS idx_posts_user ON posts (user_id, created_at DESC);
 
+-- Index for fast build_id cache/duplicate lookup
+CREATE INDEX IF NOT EXISTS idx_posts_build_id ON posts (build_id);
+
+-- Minimal metadata cache keyed by normalized build_id
+CREATE TABLE IF NOT EXISTS build_cache (
+  build_id TEXT PRIMARY KEY,
+  title TEXT NOT NULL DEFAULT '',
+  author TEXT NOT NULL DEFAULT '',
+  image_url TEXT NOT NULL DEFAULT '',
+  fetched_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+
+-- Reversible banned build author registry (scraped staticshiftracing.com author, NOT site user)
+CREATE TABLE IF NOT EXISTS banned_build_authors (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  author_name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+  reason TEXT NOT NULL DEFAULT '',
+  banned_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  banned_at INTEGER NOT NULL DEFAULT (unixepoch()),
+  unbanned_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  unbanned_at INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_banned_build_authors_active ON banned_build_authors (is_active, author_name);
+
 CREATE TABLE IF NOT EXISTS post_likes (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
@@ -62,7 +88,8 @@ CREATE TABLE IF NOT EXISTS reports (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
   reporter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  reason TEXT NOT NULL CHECK (reason IN ('spam', 'scam', 'malware', 'bad_link', 'other')),
+  reason TEXT NOT NULL CHECK (reason IN ('spam', 'scam', 'malware', 'bad_link', 'nsfw_livery', 'other')),
+  custom_reason TEXT NOT NULL DEFAULT '',
   details TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved', 'dismissed')),
   created_at INTEGER NOT NULL DEFAULT (unixepoch()),
@@ -75,7 +102,7 @@ CREATE INDEX IF NOT EXISTS idx_reports_post ON reports (post_id, status);
 CREATE TABLE IF NOT EXISTS moderation_actions (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   admin_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  action TEXT NOT NULL CHECK (action IN ('restore', 'remove', 'dismiss', 'ban_user')),
+  action TEXT NOT NULL CHECK (action IN ('restore', 'remove', 'dismiss', 'ban_user', 'unban_user', 'ban_author', 'unban_author')),
   post_id INTEGER REFERENCES posts(id) ON DELETE SET NULL,
   target_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
   report_id INTEGER REFERENCES reports(id) ON DELETE SET NULL,
@@ -84,3 +111,17 @@ CREATE TABLE IF NOT EXISTS moderation_actions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_moderation_actions_created ON moderation_actions (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS moderation_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  admin_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  action TEXT NOT NULL CHECK (action IN ('restore', 'remove', 'dismiss', 'ban_user', 'unban_user', 'ban_author', 'unban_author')),
+  post_id INTEGER REFERENCES posts(id) ON DELETE SET NULL,
+  target_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  target_author_name TEXT NOT NULL DEFAULT '',
+  report_id INTEGER REFERENCES reports(id) ON DELETE SET NULL,
+  notes TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+
+CREATE INDEX IF NOT EXISTS idx_moderation_events_created ON moderation_events (created_at DESC);

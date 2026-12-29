@@ -1250,9 +1250,13 @@
 
     /* Profile view */
     .profile-view {
+      margin-top: 22px;
       display: flex;
       flex-direction: column;
       gap: 18px;
+    }
+    .profile-view .main-container {
+      margin-top: 0;
     }
     .profile-card {
       background: var(--surface);
@@ -1333,6 +1337,75 @@
       flex-wrap: wrap;
     }
 
+    /* Pagination */
+    .pagination {
+      margin-top: 22px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .pagination[hidden] { display: none; }
+    .page-info {
+      font-size: 0.8rem;
+      color: var(--muted);
+      font-style: normal !important;
+      font-weight: 600;
+      text-align: center;
+      min-width: 120px;
+    }
+
+    /* Mandatory car tag hint & confirm option */
+    .required-note {
+      color: var(--glow);
+      font-size: 0.68rem;
+      font-weight: 700;
+      text-transform: none;
+      letter-spacing: 0.02em;
+      margin-left: 6px;
+    }
+    .confirm-option {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      margin-top: 14px;
+      padding: 10px 12px;
+      background: var(--inset);
+      border: 1px solid rgba(255, 102, 102, 0.35);
+      border-radius: 8px;
+      font-size: 0.8rem;
+      color: #eaf2f7;
+      font-style: normal !important;
+      font-weight: 500;
+      line-height: 1.45;
+      cursor: pointer;
+    }
+    .confirm-option input[type="checkbox"] {
+      margin-top: 2px;
+      accent-color: var(--danger);
+      flex-shrink: 0;
+    }
+
+    /* Admin bans tab */
+    .admin-section-title {
+      margin: 8px 0 4px;
+      font-size: 0.74rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--glow);
+    }
+    .admin-ban-form {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 6px;
+    }
+    .admin-ban-form .text-input {
+      flex: 1 1 180px;
+      min-width: 0;
+    }
+
     @media (max-width: 640px) {
       .feed-tabs {
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1340,6 +1413,9 @@
       .feed-tab {
         padding: 8px 8px;
         font-size: 0.7rem;
+      }
+      .profile-view {
+        margin-top: 20px;
       }
       .profile-card {
         padding: 14px 16px;

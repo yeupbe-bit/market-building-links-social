@@ -188,6 +188,11 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
     </section>
 
     <section id="buildsGrid" class="main-container" aria-label="Community builds" aria-live="polite"></section>
+    <nav id="feedPagination" class="pagination" aria-label="Builds pagination" hidden>
+      <button id="pagePrevBtn" type="button" class="btn-outline" disabled>Previous</button>
+      <span id="pageInfo" class="page-info">Page 1 of 1</span>
+      <button id="pageNextBtn" type="button" class="btn-outline" disabled>Next</button>
+    </nav>
   </main>
 
   <p class="footnote">Community builds are shared publicly. Everything is subject to change.</p>
@@ -231,6 +236,9 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
           <button id="modalEditBtn" type="button" class="modal-icon-btn outline" aria-label="Edit" title="Edit">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l4.5-1 10.2-10.2a2.1 2.1 0 0 0-3-3L5.5 16z"/><path d="M14.5 6.5l3 3"/></svg>
           </button>
+          <button id="modalRefreshBtn" type="button" class="modal-icon-btn outline" aria-label="Refresh build info" title="Refresh build info">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+          </button>
           <button id="modalFavBtn" type="button" class="modal-icon-btn outline" aria-label="Add to favorites" title="Add to favorites" aria-pressed="false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.9 5.9 6.5 0.9-4.7 4.6 1.1 6.5L12 17.8 6.2 20.9l1.1-6.5L2.6 9.8l6.5-0.9L12 3z"/></svg>
           </button>
@@ -256,6 +264,10 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
             <p id="confirmText" class="modal-author">This build will be removed from the community hub.</p>
           </div>
         </div>
+        <label id="confirmBanAuthorWrap" class="confirm-option" hidden>
+          <input id="confirmBanAuthorCheckbox" type="checkbox">
+          <span id="confirmBanAuthorLabel">Also ban this build author (reversible in Admin → Bans).</span>
+        </label>
         <div class="modal-actions" style="justify-content: flex-end; margin-top: 16px;">
           <button id="confirmCancelBtn" type="button" class="btn-outline">Cancel</button>
           <button id="confirmOkBtn" type="button" class="btn-danger">Delete</button>
@@ -277,7 +289,7 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
           <input id="buildUrlInput" class="url-input" type="text" inputmode="url"
                  placeholder="https://www.staticshiftracing.com/b/####/" aria-describedby="buildUrlHint" required>
           <p class="picker-hint" id="buildUrlHint" style="margin-top:6px">Paste a staticshiftracing.com/b/####/ link.</p>
-          <p class="field-label" style="margin-top:12px">Tags</p>
+          <p class="field-label" style="margin-top:12px">Tags <span class="required-note">(Car required)</span></p>
           <div id="addTagPicker" class="tag-fields"></div>
           <div id="addStatus" class="status-msg" role="status" aria-live="polite"></div>
           <div class="io-actions">
@@ -343,6 +355,11 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
           </div>
           <button id="ioCloseBtn" class="modal-close" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg></button>
         </div>
+
+        <label class="field-label" for="ioCarSelect">Car tag for imported builds <span class="required-note">(required to import)</span></label>
+        <select id="ioCarSelect" class="text-input">
+          <option value="">Select a car…</option>
+        </select>
 
         <label class="field-label" for="ioTextarea">Build Links</label>
         <textarea id="ioTextarea" class="json-input" spellcheck="false"
@@ -427,6 +444,7 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
             <option value="spam">Spam or duplicate</option>
             <option value="scam">Scam or misleading</option>
             <option value="malware">Malware or unsafe link</option>
+            <option value="nsfw_livery">NSFW livery</option>
             <option value="other">Other</option>
           </select>
           <label class="field-label" for="reportDetails">Details (optional)</label>
@@ -448,7 +466,7 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
         <div class="modal-header">
           <div>
             <h2 id="adminModalTitle">Admin Moderation</h2>
-            <p class="modal-author">Inspect quarantined builds, resolve reports, and manage users</p>
+            <p class="modal-author">Inspect quarantined builds, resolve reports, and manage user &amp; build author bans</p>
           </div>
           <button id="adminCloseBtn" class="modal-close" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg></button>
         </div>
@@ -456,12 +474,14 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
           <div class="auth-tabs" role="tablist">
             <button id="adminTabQuarantine" type="button" class="auth-tab active" role="tab" aria-selected="true">Quarantined</button>
             <button id="adminTabReports" type="button" class="auth-tab" role="tab" aria-selected="false">Reports</button>
+            <button id="adminTabBans" type="button" class="auth-tab" role="tab" aria-selected="false">Bans</button>
           </div>
           <button id="adminRefreshBtn" type="button" class="btn-outline">Refresh</button>
         </div>
         <div id="adminStatus" class="status-msg" role="status" aria-live="polite"></div>
         <div id="adminQuarantinePane" class="admin-list"></div>
         <div id="adminReportsPane" class="admin-list" hidden></div>
+        <div id="adminBansPane" class="admin-list" hidden></div>
       </div>
     </div>
   </div>
