@@ -120,16 +120,6 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
   </header>
 
     <div class="page-head">
-      <nav class="feed-tabs" aria-label="Build feeds">
-        <button id="feedTabNew" type="button" class="feed-tab active" data-feed="newest" aria-pressed="true">New Builds</button>
-        <button id="feedTabPopular" type="button" class="feed-tab" data-feed="popular" aria-pressed="false">Popular Builds</button>
-        <button id="feedTabRandom" type="button" class="feed-tab" data-feed="random" aria-pressed="false">Random Builds</button>
-        <button id="feedTabProfile" type="button" class="feed-tab" data-feed="profile" aria-pressed="false">My Profile</button>
-      </nav>
-      <span class="tag"><span id="feedCountLabel">Community Builds</span> <span id="buildCount" class="count">0</span></span>
-    </div>
-
-    <div id="feedToolbar" class="toolbar">
       <div class="search-wrap">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
              stroke-linecap="round" stroke-linejoin="round">
@@ -138,25 +128,15 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
         <input id="searchInput" class="search-input" type="search" placeholder="Search builds, authors or tags…"
                autocomplete="off" spellcheck="false" aria-label="Search builds">
       </div>
+      <nav class="feed-tabs" aria-label="Build feeds">
+        <button id="feedTabNew" type="button" class="feed-tab active" data-feed="newest" aria-pressed="true">New Builds</button>
+        <button id="feedTabPopular" type="button" class="feed-tab" data-feed="popular" aria-pressed="false">Popular Builds</button>
+        <button id="feedTabRandom" type="button" class="feed-tab" data-feed="random" aria-pressed="false">Random Builds</button>
+        <button id="feedTabProfile" type="button" class="feed-tab" data-feed="profile" aria-pressed="false">My Profile</button>
+      </nav>
+    </div>
 
-      <div class="sort-wrap">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
-             stroke-linecap="round" stroke-linejoin="round">
-          <path d="M7 4v16"/><path d="M3 8l4-4 4 4"/>
-          <path d="M17 20V4"/><path d="M21 16l-4 4-4-4"/>
-        </svg>
-        <select id="sortSelect" class="sort-select" aria-label="Sort builds">
-          <option value="newest">Newest</option>
-          <option value="popular">Popular</option>
-          <option value="random">Random</option>
-          <option value="oldest">Oldest added</option>
-          <option value="authorAZ">Author A–Z</option>
-          <option value="authorZA">Author Z–A</option>
-          <option value="tagAZ">Tag A–Z</option>
-          <option value="recentOpen">Recently opened</option>
-          <option value="mostOpened">Most opened</option>
-        </select>
-      </div>
+    <div id="feedToolbar" class="toolbar">
 
       <button id="favFilterBtn" class="fav-filter" type="button" aria-pressed="false" title="Show favorites only">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
@@ -200,7 +180,7 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
         <div class="profile-actions">
           <button id="profileBackBtn" type="button" class="btn-outline">Back to Feed</button>
           <button id="profileAddBtn" type="button" class="btn-primary">Add Build</button>
-          <button id="profileAdminBtn" type="button" class="btn-secondary" hidden>Admin Panel</button>
+          <button id="profileAdminBtn" type="button" class="btn-admin" hidden>Admin Panel</button>
           <button id="profileLogoutBtn" type="button" class="btn-danger">Sign Out</button>
         </div>
       </div>
@@ -421,7 +401,7 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
           </div>
           <div class="io-actions">
             <button id="authProfileBtn" type="button" class="btn-primary">My Profile</button>
-            <button id="authAdminBtn" type="button" class="btn-secondary" hidden>Admin Panel</button>
+            <button id="authAdminBtn" type="button" class="btn-admin" hidden>Admin Panel</button>
             <button id="logoutBtn" type="button" class="btn-danger">Sign Out</button>
           </div>
         </div>

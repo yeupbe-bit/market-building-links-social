@@ -137,8 +137,6 @@
 
     /* Element refs */
     const buildsGrid    = document.getElementById("buildsGrid");
-    const buildCount    = document.getElementById("buildCount");
-    const feedCountLabel = document.getElementById("feedCountLabel");
     const feedToolbar   = document.getElementById("feedToolbar");
     const feedTabNew    = document.getElementById("feedTabNew");
     const feedTabPopular = document.getElementById("feedTabPopular");
@@ -157,7 +155,6 @@
     const profileBuildsGrid = document.getElementById("profileBuildsGrid");
     const favCount      = document.getElementById("favCount");
     const searchInput   = document.getElementById("searchInput");
-    const sortSelect    = document.getElementById("sortSelect");
     const favFilterBtn  = document.getElementById("favFilterBtn");
     const tagsFilterBtn = document.getElementById("tagsFilterBtn");
     const tagFilterBar = document.getElementById("tagFilterBar");
@@ -269,6 +266,7 @@
     const toastStack  = document.getElementById("toastStack");
 
     let activeBuildId = null;
+    let activeBuild = null;
     let editingBuildId = null;
     let reportingBuildId = null;
     let importing = false;
@@ -310,6 +308,7 @@
       if (el.classList.contains("open")) return;
       const from = opener || document.activeElement;
       dialogStack.push({ el, opener: from });
+      el.style.zIndex = String(50 + dialogStack.length);
       el.classList.add("open");
       setTimeout(() => {
         if (!el.classList.contains("open")) return;
@@ -323,6 +322,7 @@
     function closeDialog(el) {
       if (!el.classList.contains("open")) return;
       el.classList.remove("open");
+      el.style.zIndex = "";
       const idx = dialogStack.map((d) => d.el).lastIndexOf(el);
       let opener = null;
       if (idx !== -1) {
@@ -580,7 +580,9 @@
     let builds = [];
 
     function findBuild(id) {
-      return builds.find((b) => String(b.id) === String(id)) || null;
+      return builds.find((b) => String(b.id) === String(id))
+        || profileBuilds.find((b) => String(b.id) === String(id))
+        || (activeBuild && String(activeBuild.id) === String(id) ? activeBuild : null);
     }
 
     function apiSortParam(mode) {
@@ -690,9 +692,8 @@
 
     /* Delete */
     async function deleteBuild(buildId) {
-      const idx = builds.findIndex((b) => String(b.id) === String(buildId));
-      if (idx === -1) return;
-      const removed = builds[idx];
+      const removed = findBuild(buildId);
+      if (!removed) return;
       try {
         const { ok, status, data } = await apiFetch(`/api/posts/${encodeURIComponent(removed.id)}`, {
           method: "DELETE",
@@ -718,6 +719,7 @@
       profileBuilds = profileBuilds.filter((b) => String(b.id) !== String(removed.id));
       renderBuilds();
       if (viewMode === "profile") renderProfile();
+      if (adminModal && adminModal.classList.contains("open")) loadAdminData();
       closeModal();
       showToast("Build deleted.");
     }
@@ -1178,16 +1180,18 @@
       closeDialog(confirmModal);
     }
 
-    function openModal(buildId) {
-      const build = findBuild(buildId);
+    function openModal(buildOrId, opener) {
+      const build = (buildOrId && typeof buildOrId === "object") ? buildOrId : findBuild(buildOrId);
       if (!build) return;
       activeBuildId = build.id;
+      activeBuild = build;
       renderDetail(build);
-      openDialog(modal, modalCloseBtn);
+      openDialog(modal, modalCloseBtn, opener);
     }
     function closeModal() {
       closeDialog(modal);
       activeBuildId = null;
+      activeBuild = null;
     }
 
     function markOpened(buildId) {
@@ -1448,7 +1452,6 @@
       const visible = getVisibleBuilds();
       const favTotal = builds.filter((b) => b.favorite).length;
 
-      buildCount.textContent = (searchQuery || favOnly) ? `${visible.length}/${builds.length}` : String(builds.length);
       favCount.textContent = String(favTotal);
 
       buildsGrid.innerHTML = "";
@@ -1660,12 +1663,6 @@
         el.classList.toggle("active", active);
         el.setAttribute("aria-pressed", active ? "true" : "false");
       }
-      if (feedCountLabel) {
-        if (viewMode === "profile") feedCountLabel.textContent = "Your Builds";
-        else if (sortMode === "popular") feedCountLabel.textContent = "Popular Builds";
-        else if (sortMode === "random") feedCountLabel.textContent = "Random Builds";
-        else feedCountLabel.textContent = "New Builds";
-      }
     }
 
     function renderProfile() {
@@ -1684,7 +1681,6 @@
       const totalLikes = profileBuilds.reduce((sum, b) => sum + Number(b.likesCount || 0), 0);
       if (profilePostCount) profilePostCount.textContent = String(profileBuilds.length);
       if (profileLikeCount) profileLikeCount.textContent = String(totalLikes);
-      if (viewMode === "profile") buildCount.textContent = String(profileBuilds.length);
 
       profileBuildsGrid.innerHTML = "";
       if (isLoadingProfile && !profileBuilds.length) {
@@ -1868,6 +1864,39 @@
         showToast(err.message || "Admin action failed.", null, null, 4000, true);
       }
     }
+    function buildFromAdminReport(item) {
+      if (!item || item.post_id == null) return null;
+      return normalizeBuild({
+        id: item.post_id,
+        url: item.post_url,
+        title: item.post_title,
+        author_name: item.post_author_name,
+        username: item.post_author_username,
+        image_url: item.post_image_url,
+        tags: item.post_tags,
+        notes: item.post_notes,
+        like_count: item.post_like_count,
+        created_at: item.post_created_at,
+        user_id: item.post_author_id,
+        status: item.post_status,
+      }, 0);
+    }
+    async function openAdminBuild(item, opener) {
+      let build = buildFromAdminReport(item);
+      if (!build && item && item.post_id != null) {
+        try {
+          const { ok, data } = await apiFetch(`/api/posts/${encodeURIComponent(item.post_id)}`);
+          if (ok && data && data.post) {
+            build = normalizeBuild(data.post, 0);
+          }
+        } catch {}
+      }
+      if (!build) {
+        showToast("Build details unavailable.", null, null, 3500, true);
+        return;
+      }
+      openModal(build, opener);
+    }
     function renderAdminQuarantine(items) {
       adminQuarantinePane.innerHTML = "";
       if (!items.length) {
@@ -1898,6 +1927,12 @@
 
         const acts = document.createElement("div");
         acts.className = "admin-item-actions";
+        const viewBtn = document.createElement("button");
+        viewBtn.type = "button";
+        viewBtn.className = "btn-outline";
+        viewBtn.textContent = "View Build";
+        viewBtn.addEventListener("click", () => openAdminBuild(item, viewBtn));
+
         const restoreBtn = document.createElement("button");
         restoreBtn.type = "button";
         restoreBtn.className = "btn-secondary";
@@ -1910,7 +1945,7 @@
         removeBtn.textContent = "Remove";
         removeBtn.addEventListener("click", () => adminAction({ action: "remove", post_id: item.post_id }, "Post removed."));
 
-        acts.append(restoreBtn, removeBtn);
+        acts.append(viewBtn, restoreBtn, removeBtn);
         if (item.post_author_id != null && !item.post_author_banned) {
           const banBtn = document.createElement("button");
           banBtn.type = "button";
@@ -1946,6 +1981,7 @@
         meta.textContent = [
           rep.post_id != null ? `Post #${rep.post_id}` : "",
           rep.post_title || "",
+          rep.post_url || "",
           rep.post_status ? `Status: ${rep.post_status}` : "",
           rep.reporter_username ? `By: ${rep.reporter_username}` : "",
           rep.details || "",
@@ -1955,6 +1991,14 @@
 
         const acts = document.createElement("div");
         acts.className = "admin-item-actions";
+        if (rep.post_id != null) {
+          const viewBtn = document.createElement("button");
+          viewBtn.type = "button";
+          viewBtn.className = "btn-outline";
+          viewBtn.textContent = "View Build";
+          viewBtn.addEventListener("click", () => openAdminBuild(rep, viewBtn));
+          acts.appendChild(viewBtn);
+        }
         const dismissBtn = document.createElement("button");
         dismissBtn.type = "button";
         dismissBtn.className = "btn-outline";
@@ -2084,7 +2128,6 @@
 
     function selectFeedSort(mode) {
       sortMode = mode;
-      sortSelect.value = mode;
       try { localStorage.setItem(SORT_KEY, sortMode); } catch {}
       if (viewMode === "profile") {
         closeProfileView();
@@ -2150,23 +2193,13 @@
     });
     menuIO.addEventListener("click", openIoModal);
 
-    if (!["newest", "popular", "random", "oldest", "authorAZ", "authorZA", "tagAZ", "recentOpen", "mostOpened"].includes(sortMode)) sortMode = "newest";
-    sortSelect.value = sortMode;
-    sortSelect.addEventListener("change", () => {
-      sortMode = sortSelect.value;
-      try { localStorage.setItem(SORT_KEY, sortMode); } catch {}
-      syncFeedTabs();
-      if (["newest", "popular", "random"].includes(sortMode)) {
-        loadPostsFromApi();
-      } else {
-        renderBuilds();
-      }
-    });
+    if (!["newest", "popular", "random"].includes(sortMode)) sortMode = "newest";
 
     searchInput.addEventListener("input", () => {
       searchQuery = searchInput.value.trim().toLowerCase();
       if (activeTagFilter) { activeTagFilter = ""; renderTagFilterBar(); }
-      renderBuilds();
+      if (viewMode === "profile") closeProfileView();
+      else renderBuilds();
     });
     if (tagFilterClearBtn) tagFilterClearBtn.addEventListener("click", clearAllFilters);
 

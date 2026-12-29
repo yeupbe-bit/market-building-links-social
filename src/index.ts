@@ -639,6 +639,41 @@ async function handleListPosts(request: Request, env: Env, url: URL): Promise<Re
   });
 }
 
+async function handleGetPost(request: Request, env: Env, postIdStr: string): Promise<Response> {
+  const postId = Number(postIdStr);
+  if (!Number.isInteger(postId) || postId <= 0) {
+    return errorResponse("Invalid post ID.", 400);
+  }
+
+  const currentUser = await getAuthenticatedUser(request, env);
+  const viewerId = currentUser ? currentUser.id : -1;
+
+  const row = await env.DB.prepare(
+    `SELECT p.*, u.username,
+            EXISTS(SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = ?) AS liked_by_me
+     FROM posts p
+     JOIN users u ON u.id = p.user_id
+     WHERE p.id = ?`
+  )
+    .bind(viewerId, postId)
+    .first<PostRow>();
+
+  if (!row) {
+    return errorResponse("Post not found.", 404);
+  }
+
+  const isAdmin = currentUser?.role === "admin";
+  const isOwner = currentUser !== null && row.user_id === currentUser.id;
+  if (row.status === "removed" && !isAdmin) {
+    return errorResponse("Post not found.", 404);
+  }
+  if (row.status === "quarantined" && !isAdmin && !isOwner) {
+    return errorResponse("Post not found.", 404);
+  }
+
+  return jsonResponse({ post: formatPost(row) });
+}
+
 async function handleCreatePost(request: Request, env: Env): Promise<Response> {
   const user = await getAuthenticatedUser(request, env);
   if (!user) return errorResponse("Authentication required.", 401);
@@ -969,8 +1004,11 @@ async function handleAdminListReports(request: Request, env: Env, url: URL): Pro
   const query = `
     SELECT r.id, r.post_id, r.reporter_id, r.reason, r.details, r.status, r.created_at,
            reporter.username AS reporter_username,
-           p.url AS post_url, p.title AS post_title, p.status AS post_status,
-           p.report_count AS post_report_count, p.user_id AS post_author_id,
+           p.url AS post_url, p.title AS post_title, p.author_name AS post_author_name,
+           p.image_url AS post_image_url, p.tags AS post_tags, p.notes AS post_notes,
+           p.like_count AS post_like_count, p.created_at AS post_created_at,
+           p.status AS post_status, p.report_count AS post_report_count,
+           p.user_id AS post_author_id,
            author.username AS post_author_username, author.is_banned AS post_author_banned
     FROM reports r
     JOIN users reporter ON reporter.id = r.reporter_id
@@ -1198,6 +1236,9 @@ export default {
         return await handleCreatePost(request, env);
       }
       const postMatch = path.match(/^\/api\/posts\/(\d+)$/);
+      if (postMatch && method === "GET") {
+        return await handleGetPost(request, env, postMatch[1]);
+      }
       if (postMatch && (method === "PATCH" || method === "PUT")) {
         return await handleUpdatePost(request, env, postMatch[1]);
       }
