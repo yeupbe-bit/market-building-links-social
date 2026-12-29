@@ -46,6 +46,89 @@ const PBKDF2_ITERATIONS = 100_000;
 const REPORT_QUARANTINE_THRESHOLD = 3;
 const VALID_REPORT_REASONS = new Set(["spam", "scam", "malware", "bad_link", "other"]);
 
+let schemaReady: Promise<void> | null = null;
+
+function ensureSchema(db: D1Database): Promise<void> {
+  if (!schemaReady) {
+    schemaReady = (async () => {
+      const statements = [
+        `CREATE TABLE IF NOT EXISTS users (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+          password_hash TEXT NOT NULL,
+          role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
+          is_banned INTEGER NOT NULL DEFAULT 0 CHECK (is_banned IN (0, 1)),
+          banned_at INTEGER,
+          created_at INTEGER NOT NULL DEFAULT (unixepoch())
+        )`,
+        `CREATE TABLE IF NOT EXISTS sessions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          token_hash TEXT NOT NULL UNIQUE,
+          expires_at INTEGER NOT NULL,
+          created_at INTEGER NOT NULL DEFAULT (unixepoch())
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id)`,
+        `CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires_at)`,
+        `CREATE TABLE IF NOT EXISTS posts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          build_id TEXT NOT NULL,
+          url TEXT NOT NULL UNIQUE,
+          title TEXT NOT NULL DEFAULT '',
+          author_name TEXT NOT NULL DEFAULT '',
+          image_url TEXT NOT NULL DEFAULT '',
+          tags TEXT NOT NULL DEFAULT '[]',
+          notes TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'quarantined', 'removed')),
+          like_count INTEGER NOT NULL DEFAULT 0,
+          report_count INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+          updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_posts_new ON posts (status, created_at DESC, id DESC)`,
+        `CREATE INDEX IF NOT EXISTS idx_posts_popular ON posts (status, like_count DESC, created_at DESC)`,
+        `CREATE INDEX IF NOT EXISTS idx_posts_user ON posts (user_id, created_at DESC)`,
+        `CREATE TABLE IF NOT EXISTS post_likes (
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+          created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+          PRIMARY KEY (user_id, post_id)
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_post_likes_post ON post_likes (post_id)`,
+        `CREATE TABLE IF NOT EXISTS reports (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+          reporter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          reason TEXT NOT NULL CHECK (reason IN ('spam', 'scam', 'malware', 'bad_link', 'other')),
+          details TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved', 'dismissed')),
+          created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+          UNIQUE (reporter_id, post_id)
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_reports_status ON reports (status, created_at DESC)`,
+        `CREATE INDEX IF NOT EXISTS idx_reports_post ON reports (post_id, status)`,
+        `CREATE TABLE IF NOT EXISTS moderation_actions (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          admin_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          action TEXT NOT NULL CHECK (action IN ('restore', 'remove', 'dismiss', 'ban_user')),
+          post_id INTEGER REFERENCES posts(id) ON DELETE SET NULL,
+          target_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          report_id INTEGER REFERENCES reports(id) ON DELETE SET NULL,
+          notes TEXT NOT NULL DEFAULT '',
+          created_at INTEGER NOT NULL DEFAULT (unixepoch())
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_moderation_actions_created ON moderation_actions (created_at DESC)`,
+      ];
+      await db.batch(statements.map((sql) => db.prepare(sql)));
+    })().catch((err) => {
+      schemaReady = null;
+      throw err;
+    });
+  }
+  return schemaReady;
+}
+
 function jsonResponse(data: unknown, status = 200, headers?: HeadersInit): Response {
   const h = new Headers(headers);
   h.set("Content-Type", "application/json; charset=utf-8");
@@ -447,9 +530,9 @@ async function handleListPosts(request: Request, env: Env, url: URL): Promise<Re
     return errorResponse("Invalid sort parameter. Use new, popular, or random.", 400);
   }
 
-  const limitRaw = Number(url.searchParams.get("limit") ?? 20);
+  const limitRaw = Number(url.searchParams.get("limit") ?? 50);
   const offsetRaw = Number(url.searchParams.get("offset") ?? 0);
-  const limit = Number.isFinite(limitRaw) ? Math.min(50, Math.max(1, Math.trunc(limitRaw))) : 20;
+  const limit = Number.isFinite(limitRaw) ? Math.min(100, Math.max(1, Math.trunc(limitRaw))) : 50;
   const offset = Number.isFinite(offsetRaw) ? Math.max(0, Math.trunc(offsetRaw)) : 0;
 
   const currentUser = await getAuthenticatedUser(request, env);
@@ -584,6 +667,105 @@ async function handleCreatePost(request: Request, env: Env): Promise<Response> {
   }
 }
 
+async function handleUpdatePost(request: Request, env: Env, postIdStr: string): Promise<Response> {
+  const user = await getAuthenticatedUser(request, env);
+  if (!user) return errorResponse("Authentication required.", 401);
+
+  const postId = Number(postIdStr);
+  if (!Number.isInteger(postId) || postId <= 0) {
+    return errorResponse("Invalid post ID.", 400);
+  }
+
+  const existing = await env.DB.prepare("SELECT * FROM posts WHERE id = ?")
+    .bind(postId)
+    .first<PostRow>();
+  if (!existing || existing.status === "removed") {
+    return errorResponse("Post not found.", 404);
+  }
+
+  if (existing.user_id !== user.id && user.role !== "admin") {
+    return errorResponse("You can only edit your own builds.", 403);
+  }
+
+  const body = await readJsonBody<{
+    title?: unknown;
+    author_name?: unknown;
+    image_url?: unknown;
+    tags?: unknown;
+    notes?: unknown;
+  }>(request);
+  if (!body) return errorResponse("Invalid JSON body.", 400);
+
+  const title =
+    body.title !== undefined ? String(body.title ?? "").trim().slice(0, 120) : existing.title;
+  const authorName =
+    body.author_name !== undefined
+      ? String(body.author_name ?? "").trim().slice(0, 80)
+      : existing.author_name;
+  const imageUrl =
+    body.image_url !== undefined ? sanitizeHttpUrl(body.image_url) : existing.image_url;
+  const tags =
+    body.tags !== undefined ? JSON.stringify(sanitizeTags(body.tags)) : existing.tags;
+  const notes =
+    body.notes !== undefined ? String(body.notes ?? "").trim().slice(0, 1000) : existing.notes;
+
+  const updated = await env.DB.prepare(
+    `UPDATE posts
+     SET title = ?, author_name = ?, image_url = ?, tags = ?, notes = ?, updated_at = unixepoch()
+     WHERE id = ?
+     RETURNING *`
+  )
+    .bind(title, authorName, imageUrl, tags, notes, postId)
+    .first<PostRow>();
+
+  if (!updated) return errorResponse("Failed to update post.", 500);
+
+  const ownerRow =
+    updated.user_id === user.id
+      ? { username: user.username }
+      : await env.DB.prepare("SELECT username FROM users WHERE id = ?")
+          .bind(updated.user_id)
+          .first<{ username: string }>();
+
+  const likeRow = await env.DB.prepare(
+    "SELECT 1 AS liked FROM post_likes WHERE post_id = ? AND user_id = ?"
+  )
+    .bind(postId, user.id)
+    .first<{ liked: number }>();
+
+  return jsonResponse({
+    post: formatPost({
+      ...updated,
+      username: ownerRow?.username,
+      liked_by_me: likeRow ? 1 : 0,
+    }),
+  });
+}
+
+async function handleDeletePost(request: Request, env: Env, postIdStr: string): Promise<Response> {
+  const user = await getAuthenticatedUser(request, env);
+  if (!user) return errorResponse("Authentication required.", 401);
+
+  const postId = Number(postIdStr);
+  if (!Number.isInteger(postId) || postId <= 0) {
+    return errorResponse("Invalid post ID.", 400);
+  }
+
+  const existing = await env.DB.prepare("SELECT id, user_id, status FROM posts WHERE id = ?")
+    .bind(postId)
+    .first<{ id: number; user_id: number; status: string }>();
+  if (!existing || existing.status === "removed") {
+    return errorResponse("Post not found.", 404);
+  }
+
+  if (existing.user_id !== user.id && user.role !== "admin") {
+    return errorResponse("You can only delete your own builds.", 403);
+  }
+
+  await env.DB.prepare("DELETE FROM posts WHERE id = ?").bind(postId).run();
+  return jsonResponse({ ok: true, id: postId });
+}
+
 async function handleToggleLike(request: Request, env: Env, postIdStr: string): Promise<Response> {
   const user = await getAuthenticatedUser(request, env);
   if (!user) return errorResponse("Authentication required.", 401);
@@ -662,12 +844,13 @@ async function handleCreateReport(request: Request, env: Env): Promise<Response>
 
   const body = await readJsonBody<{
     post_id?: unknown;
+    postId?: unknown;
     reason?: unknown;
     details?: unknown;
   }>(request);
   if (!body) return errorResponse("Invalid JSON body.", 400);
 
-  const postId = Number(body.post_id);
+  const postId = Number(body.post_id ?? body.postId);
   if (!Number.isInteger(postId) || postId <= 0) {
     return errorResponse("Invalid post_id.", 400);
   }
@@ -964,6 +1147,8 @@ export default {
     }
 
     try {
+      await ensureSchema(env.DB);
+
       // Auth routes
       if (path === "/api/auth/register" && method === "POST") {
         return await handleRegister(request, env);
@@ -984,6 +1169,13 @@ export default {
       }
       if (path === "/api/posts" && method === "POST") {
         return await handleCreatePost(request, env);
+      }
+      const postMatch = path.match(/^\/api\/posts\/(\d+)$/);
+      if (postMatch && (method === "PATCH" || method === "PUT")) {
+        return await handleUpdatePost(request, env, postMatch[1]);
+      }
+      if (postMatch && method === "DELETE") {
+        return await handleDeletePost(request, env, postMatch[1]);
       }
       const likeMatch = path.match(/^\/api\/posts\/(\d+)\/like$/);
       if (likeMatch && method === "POST") {

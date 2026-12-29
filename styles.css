@@ -389,7 +389,7 @@
     .main-container {
       margin-top: 18px;
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
       gap: 18px;
     }
 
@@ -998,7 +998,10 @@
     .tag-cat svg { width:11px; height:11px; }
 
     /* ===== Logo: larger, bright neon green ===== */
-    .top-box h1 { font-size:clamp(1.45rem, 5vw, 2.2rem); color:#1afc94; text-shadow:0 0 20px rgba(26,252,148,0.55); letter-spacing:1px; }
+    .top-box { flex-wrap:wrap; gap:10px 14px; }
+    .top-box .title-inner { flex:1 1 auto; min-width:0; }
+    .top-box h1 { font-size:clamp(1.3rem, 4.4vw, 2.2rem); color:#1afc94; text-shadow:0 0 20px rgba(26,252,148,0.55); letter-spacing:1px; white-space:normal; flex-shrink:1; max-width:100%; line-height:1.15; }
+    .header-actions { flex-shrink:0; margin-left:auto; max-width:100%; }
 
     /* ===== Favorite star on cards: star only, shown when the card is highlighted or hovered ===== */
     .fav-star, .fav-star:hover { background:transparent; border:0; box-shadow:none; color:#fff; opacity:0; pointer-events:none; transition:opacity 330ms var(--ease), transform 150ms var(--ease); }
@@ -1017,6 +1020,10 @@
     .skip-link, .add-btn, .btn-primary, .btn-secondary, .btn-in, .tag-cat, .tag-new-add, .modal-icon-btn.primary, .fav-filter.active { color:#16222d; }
 
     @media (max-width: 640px) {
+      .top-box { flex-wrap:wrap; align-items:center; gap:10px; }
+      .top-box .title-inner { flex:1 1 auto; min-width:0; padding:0; }
+      .top-box h1 { font-size:clamp(1.2rem, 5.4vw, 1.65rem); text-align:left; white-space:normal; line-height:1.15; }
+      .header-actions { margin-left:auto; flex-shrink:0; gap:8px; }
       .add-btn { width:34px; height:34px; padding:0; gap:0; justify-content:center; }
       .fav-filter { min-height:34px; }
       .btn-in { min-height:34px; }
@@ -1024,8 +1031,9 @@
       .tag-new-add { min-height:34px; }
       .picker-chip, .tag-options .picker-chip { min-height:0; height:24px; padding:0 10px; }
       .tag-field-row .picker-chip.tag-picked { min-height:0; height:24px; padding:0 10px; }
-      .top-box h1 { font-size:1.8rem; }
-      .account-pill { padding: 0 10px; height: 34px; max-width: 110px; }
+      .account-pill { padding: 0 10px; height: 34px; max-width: 120px; }
+      .modal-backdrop { padding: 12px; }
+      .modal-content { padding: 16px; }
     }
 
     /* ===== Account pill, Like buttons, Auth & Admin ===== */
@@ -1140,4 +1148,7 @@
       margin: 16px 0; text-align: center; color: var(--muted);
       font-size: 0.84rem; font-style: normal !important; font-weight: 500;
     }
+    .admin-item-meta { overflow-wrap: anywhere; }
+    .sort-wrap, .sort-select { max-width: 100%; }
+    html, body { overflow-x: clip; }
 

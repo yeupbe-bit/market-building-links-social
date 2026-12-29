@@ -1,7 +1,8 @@
     const WORKER_SCRAPE_BASE = "https://builder-market.yeupbe.workers.dev/scrape";
     const API_BASE = "";
-    const STORAGE_KEY = "ssr_builds_v2";
     const SORT_KEY = "ssr_builds_sort_v1";
+    const FAVS_KEY = "ssr_favorites_v1";
+    const OPEN_STATS_KEY = "ssr_open_stats_v1";
     const AUTH_TOKEN_KEY = "ssr_auth_token_v1";
 
     const CAR_TAGS = [
@@ -155,7 +156,6 @@
     const menuAdmin     = document.getElementById("menuAdmin");
     const menuRandom    = document.getElementById("menuRandom");
     const menuIO        = document.getElementById("menuIO");
-    const menuClear     = document.getElementById("menuClear");
 
     const modal           = document.getElementById("buildModal");
     const modalImg        = document.getElementById("modalImg");
@@ -254,10 +254,11 @@
     let editingBuildId = null;
     let reportingBuildId = null;
     let importing = false;
+    let isLoadingBuilds = true;
+    let buildsLoadError = "";
     let searchQuery = "";
     let favOnly = false;
     let sortMode = localStorage.getItem(SORT_KEY) || "newest";
-    let lastDeleted = null;
     let addSelectedTags = new Set();
     let editSelectedTags = new Set();
     let tagFilterQuery = "";
@@ -481,7 +482,42 @@
       return { ok: res.ok, status: res.status, data };
     }
 
-    /* Persistence */
+    /* Local user preferences (favorites + open counts) */
+    function loadFavoritesSet() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(FAVS_KEY) || "[]");
+        return new Set(Array.isArray(raw) ? raw.map((u) => parseStrictBuildUrl(u)).filter(Boolean) : []);
+      } catch { return new Set(); }
+    }
+    let favoritesSet = loadFavoritesSet();
+    function saveFavoritesSet() {
+      try { localStorage.setItem(FAVS_KEY, JSON.stringify([...favoritesSet])); } catch {}
+    }
+
+    function loadOpenStats() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(OPEN_STATS_KEY) || "{}");
+        return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+      } catch { return {}; }
+    }
+    let openStatsMap = loadOpenStats();
+    function saveOpenStats() {
+      try { localStorage.setItem(OPEN_STATS_KEY, JSON.stringify(openStatsMap)); } catch {}
+    }
+
+    function parseTimestampMs(raw) {
+      if (raw == null || raw === "") return NaN;
+      if (typeof raw === "number" && Number.isFinite(raw)) {
+        return raw < 1e12 ? raw * 1000 : raw;
+      }
+      const num = Number(raw);
+      if (Number.isFinite(num) && String(raw).trim() !== "") {
+        return num < 1e12 ? num * 1000 : num;
+      }
+      const parsed = Date.parse(String(raw));
+      return Number.isNaN(parsed) ? NaN : parsed;
+    }
+
     function parseTagsField(raw) {
       if (Array.isArray(raw)) return raw;
       if (typeof raw === "string") {
@@ -498,38 +534,28 @@
       const clean = parseStrictBuildUrl(b && (b.url || b.build_url));
       if (!clean) return null;
       const author = ((b && (b.author || b.author_name || b.username)) || "").trim() || "www.staticshiftracing.com";
-      const createdTs = b && b.created_at ? Date.parse(b.created_at) : NaN;
+      const createdTs = parseTimestampMs(b && b.created_at);
+      const stats = openStatsMap[clean] || {};
       return {
         id: (b && b.id != null) ? String(b.id) : makeId(),
         url: clean,
-        title: (b && b.title) ? String(b.title) : titleFromAuthor(author),
+        title: (b && b.title) ? String(b.title).trim() || titleFromAuthor(author) : titleFromAuthor(author),
         author,
         image: ((b && (b.image || b.image_url || b.thumbnail)) || "").trim() || FALLBACK_IMAGE,
-        favorite: !!(b && b.favorite),
+        favorite: favoritesSet.has(clean) || !!(b && b.favorite),
         notes: (b && typeof (b.notes ?? b.description) === "string") ? (b.notes ?? b.description) : "",
-        openCount: (b && Number(b.openCount ?? b.open_count)) || 0,
-        lastOpenedAt: (b && Number(b.lastOpenedAt)) || 0,
+        openCount: Math.max((b && Number(b.openCount ?? b.open_count)) || 0, Number(stats.openCount) || 0),
+        lastOpenedAt: Math.max((b && Number(b.lastOpenedAt)) || 0, Number(stats.lastOpenedAt) || 0),
         addedAt: (b && Number(b.addedAt)) || (!Number.isNaN(createdTs) ? createdTs : (Date.now() - index * 1000)),
         tags: sanitizeTags(parseTagsField(b && b.tags)),
-        likesCount: Number((b && (b.likesCount ?? b.likes_count ?? b.likes)) || 0),
-        liked: !!(b && (b.liked ?? b.is_liked ?? b.user_liked)),
+        likesCount: Number((b && (b.likesCount ?? b.like_count ?? b.likes_count ?? b.likes)) || 0),
+        liked: !!(b && (b.liked ?? b.is_liked ?? b.user_liked ?? b.liked_by_me)),
         userId: (b && (b.userId ?? b.user_id)) ?? null,
         status: (b && b.status) || "active",
       };
     }
 
-    function loadSavedBuilds() {
-      try {
-        const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
-        if (!Array.isArray(raw)) return [];
-        return raw.map((b, i) => normalizeBuild(b, i)).filter(Boolean);
-      } catch { return []; }
-    }
-    let builds = loadSavedBuilds();
-
-    function saveBuilds() {
-      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(builds)); } catch {}
-    }
+    let builds = [];
 
     function findBuild(id) {
       return builds.find((b) => String(b.id) === String(id)) || null;
@@ -542,31 +568,35 @@
     }
 
     async function loadPostsFromApi() {
+      isLoadingBuilds = true;
+      buildsLoadError = "";
+      if (!builds.length) renderBuilds();
       try {
         const sort = apiSortParam(sortMode);
-        const { ok, data } = await apiFetch(`/api/posts?sort=${encodeURIComponent(sort)}`);
-        if (!ok) return false;
+        const { ok, status, data } = await apiFetch(`/api/posts?sort=${encodeURIComponent(sort)}&limit=50`);
+        if (!ok) {
+          throw new Error((data && data.error) || `Server error (${status})`);
+        }
         const rows = Array.isArray(data) ? data : (Array.isArray(data.posts) ? data.posts : (Array.isArray(data.items) ? data.items : null));
-        if (!rows) return false;
+        if (!rows) {
+          throw new Error("Invalid response from server.");
+        }
 
-        const localByUrl = new Map(builds.map((b) => [parseStrictBuildUrl(b.url), b]));
         const next = [];
         for (let i = 0; i < rows.length; i++) {
           const norm = normalizeBuild(rows[i], i);
-          if (!norm) continue;
-          const prev = localByUrl.get(norm.url);
-          if (prev) {
-            norm.favorite = prev.favorite;
-            norm.openCount = Math.max(norm.openCount, prev.openCount || 0);
-            norm.lastOpenedAt = Math.max(norm.lastOpenedAt, prev.lastOpenedAt || 0);
-          }
-          next.push(norm);
+          if (norm) next.push(norm);
         }
         builds = next;
-        saveBuilds();
+        isLoadingBuilds = false;
+        buildsLoadError = "";
         renderBuilds();
         return true;
-      } catch {
+      } catch (err) {
+        isLoadingBuilds = false;
+        buildsLoadError = (err && err.message) || "Could not load builds from server.";
+        builds = [];
+        renderBuilds();
         return false;
       }
     }
@@ -594,7 +624,6 @@
         } else {
           build.likesCount = Math.max(0, (build.likesCount || 0) + (nextLiked ? 1 : -1));
         }
-        saveBuilds();
         renderBuilds();
         if (activeBuildId && String(activeBuildId) === String(build.id)) renderDetail(build);
       } catch (err) {
@@ -637,7 +666,7 @@
       return list.slice().sort(cmp);
     }
 
-    /* Delete + undo */
+    /* Delete */
     async function deleteBuild(buildId) {
       const idx = builds.findIndex((b) => String(b.id) === String(buildId));
       if (idx === -1) return;
@@ -646,7 +675,12 @@
         const { ok, status, data } = await apiFetch(`/api/posts/${encodeURIComponent(removed.id)}`, {
           method: "DELETE",
         });
-        if (status === 401 || status === 403) {
+        if (status === 401) {
+          showToast("Sign in to delete builds.");
+          openAuthModal();
+          return;
+        }
+        if (status === 403) {
           showToast(data.error || "You cannot delete this build.", null, null, 4000, true);
           return;
         }
@@ -655,44 +689,13 @@
           return;
         }
       } catch {
-        // Offline / local fallback
+        showToast("Could not reach the server to delete this build.", null, null, 4000, true);
+        return;
       }
       builds.splice(idx, 1);
-      lastDeleted = { build: removed, index: idx };
-      saveBuilds();
       renderBuilds();
       closeModal();
-      showToast("Build deleted.", "Undo", undoDelete);
-    }
-
-    function undoDelete() {
-      if (!lastDeleted) return;
-      const { build, index } = lastDeleted;
-      if (!builds.some((b) => b.id === build.id)) {
-        builds.splice(Math.min(index, builds.length), 0, build);
-        saveBuilds();
-        renderBuilds();
-        showToast("Build restored.");
-      }
-      lastDeleted = null;
-    }
-
-    function clearAllBuilds() {
-      if (!builds.length) { showToast("No builds to delete."); return; }
-      const count = builds.length;
-      openConfirm({
-        title: "Delete all builds?",
-        text: `Delete all ${count} saved build${count === 1 ? "" : "s"}? This cannot be undone.`,
-        okLabel: count === 1 ? "Delete build" : `Delete all ${count} builds`,
-        opener: menuBtn,
-        onConfirm: () => {
-          builds = [];
-          lastDeleted = null;
-          saveBuilds();
-          renderBuilds();
-          showToast("All builds deleted.", null, null, 7000);
-        },
-      });
+      showToast("Build deleted.");
     }
 
     /* Scrape */
@@ -736,6 +739,28 @@
           _error: err.message,
         };
       }
+    }
+
+    const rescrapeCache = new Map();
+    function rescrapeBuildImage(build, imgEl) {
+      if (!build || !build.url) return;
+      let p = rescrapeCache.get(build.url);
+      if (!p) {
+        p = scrapeMetadata(build.url)
+          .then((meta) => (meta && meta.image && meta.image !== FALLBACK_IMAGE ? meta.image : null))
+          .catch(() => null);
+        rescrapeCache.set(build.url, p);
+      }
+      p.then((freshImg) => {
+        if (!freshImg) return;
+        build.image = freshImg;
+        if (imgEl && document.contains(imgEl)) {
+          imgEl.src = freshImg;
+        }
+        if (activeBuildId && String(activeBuildId) === String(build.id) && modalImg) {
+          modalImg.src = freshImg;
+        }
+      });
     }
 
     /* Menu */
@@ -1053,7 +1078,14 @@
       modalImg.referrerPolicy = "no-referrer";
       modalImg.src = build.image || FALLBACK_IMAGE;
       modalImg.alt = build.title;
-      modalImg.onerror = () => { modalImg.onerror = null; modalImg.src = FALLBACK_IMAGE; };
+      modalImg.onerror = () => {
+        modalImg.onerror = null;
+        modalImg.src = FALLBACK_IMAGE;
+        rescrapeBuildImage(build, modalImg);
+      };
+      if (!build.image || build.image === FALLBACK_IMAGE) {
+        rescrapeBuildImage(build, modalImg);
+      }
       modalTitle.textContent = build.title;
       modalAuthor.textContent = "";
       modalAuthor.hidden = true;
@@ -1085,6 +1117,10 @@
       modalLikeBtn.setAttribute("aria-label", build.liked ? `Unlike build (${likeCount})` : `Like build (${likeCount})`);
       modalLikeBtn.title = build.liked ? "Unlike" : "Like";
       modalLikeCount.textContent = String(likeCount);
+
+      const canModify = !!(currentUser && (isAdminUser() || (build.userId != null && Number(build.userId) === Number(currentUser.id))));
+      modalEditBtn.hidden = !canModify;
+      modalDeleteBtn.hidden = !canModify;
     }
 
     const confirmTitle = document.getElementById("confirmTitle");
@@ -1101,7 +1137,7 @@
       if (!build) return;
       openConfirm({
         title: "Delete this build?",
-        text: `"${build.title}" will be removed from your list. You can undo right after.`,
+        text: `"${build.title}" will be permanently removed from the community hub.`,
         okLabel: "Delete build",
         opener: modalDeleteBtn,
         onConfirm: () => deleteBuild(build.id),
@@ -1129,7 +1165,8 @@
       if (!build) return null;
       build.openCount = (build.openCount || 0) + 1;
       build.lastOpenedAt = Date.now();
-      saveBuilds();
+      openStatsMap[build.url] = { openCount: build.openCount, lastOpenedAt: build.lastOpenedAt };
+      saveOpenStats();
       return build;
     }
 
@@ -1250,7 +1287,14 @@
       img.src = build.image || FALLBACK_IMAGE;
       img.alt = build.title;
       img.loading = "lazy";
-      img.onerror = () => { img.onerror = null; img.src = FALLBACK_IMAGE; };
+      img.onerror = () => {
+        img.onerror = null;
+        img.src = FALLBACK_IMAGE;
+        rescrapeBuildImage(build, img);
+      };
+      if (!build.image || build.image === FALLBACK_IMAGE) {
+        rescrapeBuildImage(build, img);
+      }
 
       const star = document.createElement("button");
       star.type = "button";
@@ -1262,7 +1306,9 @@
       star.addEventListener("click", (e) => {
         e.stopPropagation();
         build.favorite = !build.favorite;
-        saveBuilds();
+        if (build.favorite) favoritesSet.add(build.url);
+        else favoritesSet.delete(build.url);
+        saveFavoritesSet();
         clearTimeout(starShowTimer);
         starShowId = build.id;
         renderBuilds();
@@ -1372,15 +1418,34 @@
 
       buildsGrid.innerHTML = "";
 
+      if (isLoadingBuilds && !builds.length) {
+        buildsGrid.appendChild(createEmptyState(
+          `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>`,
+          "Loading community builds…",
+          "Fetching the latest builds from the server."
+        ));
+        return;
+      }
+
+      if (buildsLoadError && !builds.length) {
+        buildsGrid.appendChild(createEmptyState(
+          `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>`,
+          "Unable to load builds",
+          buildsLoadError,
+          "Retry",
+          loadPostsFromApi
+        ));
+        return;
+      }
+
       if (!builds.length) {
         buildsGrid.appendChild(createEmptyState(
           `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>`,
-          "No builds yet",
-          "Paste a Static Shift Racing build link to save it here for quick access.",
-          "Add your first build",
+          "No community builds yet",
+          "Be the first to share a Static Shift Racing build link with the community.",
+          "Add a build",
           openAddModal
         ));
-        saveBuilds();
         return;
       }
 
@@ -1388,18 +1453,16 @@
         buildsGrid.appendChild(createEmptyState(
           `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>`,
           "No builds match",
-          favOnly && !searchQuery ? "You have no favorite builds yet. Tap the star on a build to add one." :           "Try a different search or clear the filters.",
+          favOnly && !searchQuery ? "You have no favorite builds yet. Tap the star on a build to add one." : "Try a different search or clear the filters.",
           "Clear filters",
           clearAllFilters
         ));
-        saveBuilds();
         return;
       }
 
       const frag = document.createDocumentFragment();
       for (const build of visible) frag.appendChild(createCard(build));
       buildsGrid.appendChild(frag);
-      saveBuilds();
     }
 
     /* Clipboard */
@@ -1424,6 +1487,12 @@
     /* Import logic */
     async function importLinks(rawText) {
       if (importing) return;
+      if (!currentUser) {
+        setIoStatus("Sign in to import builds to the community.", true);
+        showToast("Sign in to import builds.");
+        openAuthModal();
+        return;
+      }
       const rawLinks = extractLinksFromInput(rawText);
       if (!rawLinks.length) {
         setIoStatus("Paste at least one link first.", true);
@@ -1446,7 +1515,7 @@
 
       if (!toAdd.length) {
         setIoStatus(
-          `Nothing to import. ${invalid} invalid, ${dupExisting} already saved, ${dupInput} duplicates.`,
+          `Nothing to import. ${invalid} invalid, ${dupExisting} already posted, ${dupInput} duplicates.`,
           true
         );
         return;
@@ -1457,21 +1526,50 @@
       exportBtn.disabled = true;
       uploadBtn.disabled = true;
 
-      let added = 0, failed = 0;
+      let added = 0, failed = 0, authStopped = false;
       const total = toAdd.length;
 
       for (let i = 0; i < toAdd.length; i++) {
         const clean = toAdd[i];
-        setIoStatus(`Importing ${i + 1}/${total}...`);
+        setIoStatus(`Publishing ${i + 1}/${total}...`);
         const meta = await scrapeMetadata(clean);
         if (meta._error) {
           failed++;
-        } else {
-          builds.unshift(meta);
-          added++;
+          continue;
         }
-        saveBuilds();
-        renderBuilds();
+        try {
+          const { ok, status, data } = await apiFetch("/api/posts", {
+            method: "POST",
+            body: JSON.stringify({
+              url: meta.url,
+              title: meta.title,
+              author_name: meta.author,
+              image_url: meta.image === FALLBACK_IMAGE ? "" : meta.image,
+              tags: [],
+              notes: "",
+            }),
+          });
+          if (status === 401) {
+            authStopped = true;
+            break;
+          }
+          if (status === 409) {
+            dupExisting++;
+            continue;
+          }
+          if (!ok || !data) {
+            failed++;
+            continue;
+          }
+          const created = normalizeBuild(data.post || data, 0);
+          if (created) {
+            builds.unshift(created);
+            added++;
+            renderBuilds();
+          }
+        } catch {
+          failed++;
+        }
       }
 
       importing = false;
@@ -1479,14 +1577,20 @@
       exportBtn.disabled = false;
       uploadBtn.disabled = false;
 
+      if (authStopped) {
+        setIoStatus("Sign in to publish builds.", true);
+        openAuthModal();
+        return;
+      }
+
       const parts = [];
-      parts.push(`Imported ${added} build${added === 1 ? "" : "s"}`);
-      if (failed) parts.push(`${failed} had no data and were skipped`);
+      parts.push(`Published ${added} build${added === 1 ? "" : "s"}`);
+      if (failed) parts.push(`${failed} failed`);
       if (invalid) parts.push(`${invalid} invalid`);
-      if (dupExisting) parts.push(`${dupExisting} already saved`);
+      if (dupExisting) parts.push(`${dupExisting} already posted`);
       if (dupInput) parts.push(`${dupInput} duplicates in input`);
       setIoStatus(parts.join(" · "));
-      if (failed) showToast(`${failed} link${failed === 1 ? "" : "s"} had no data and were not added.`, null, null, 5000, true);
+      if (failed) showToast(`${failed} link${failed === 1 ? "" : "s"} failed to publish.`, null, null, 5000, true);
       ioTextarea.value = builds.map((b) => b.url).join("\n");
     }
 
@@ -1566,7 +1670,7 @@
       if (!build) return;
       reportingBuildId = build.id;
       reportTargetText.textContent = `Reporting "${build.title}"`;
-      reportReason.value = "broken_link";
+      reportReason.value = "bad_link";
       reportDetails.value = "";
       setReportStatus("");
       openDialog(reportModal, reportCloseBtn, modalReportBtn);
@@ -1861,13 +1965,12 @@
 
     menuRandom.addEventListener("click", () => {
       closeMenu();
-      if (!builds.length) { showToast("Add a build first."); return; }
+      if (!builds.length) { showToast("No builds available yet."); return; }
       const pick = builds[Math.floor(Math.random() * builds.length)];
       markOpened(pick.id);
       openInSsrApp(pick.url);
     });
     menuIO.addEventListener("click", openIoModal);
-    menuClear.addEventListener("click", () => { closeMenu(); clearAllBuilds(); });
 
     if (!["newest", "popular", "random", "oldest", "authorAZ", "authorZA", "tagAZ", "recentOpen", "mostOpened"].includes(sortMode)) sortMode = "newest";
     sortSelect.value = sortMode;
@@ -1875,7 +1978,7 @@
       sortMode = sortSelect.value;
       try { localStorage.setItem(SORT_KEY, sortMode); } catch {}
       if (["newest", "popular", "random"].includes(sortMode)) {
-        loadPostsFromApi().then((ok) => { if (!ok) renderBuilds(); });
+        loadPostsFromApi();
       } else {
         renderBuilds();
       }
@@ -1935,7 +2038,9 @@
       const build = activeBuildId ? findBuild(activeBuildId) : null;
       if (!build) return;
       build.favorite = !build.favorite;
-      saveBuilds();
+      if (build.favorite) favoritesSet.add(build.url);
+      else favoritesSet.delete(build.url);
+      saveFavoritesSet();
       renderDetail(build);
       renderBuilds();
       showToast(build.favorite ? "Added to favorites." : "Removed from favorites.");
@@ -1961,15 +2066,31 @@
       const nextNotes = editNotesInput.value.trim();
       const nextTags = sanitizeTags([...editSelectedTags]);
       try {
-        await apiFetch(`/api/posts/${encodeURIComponent(build.id)}`, {
+        const { ok, status, data } = await apiFetch(`/api/posts/${encodeURIComponent(build.id)}`, {
           method: "PATCH",
           body: JSON.stringify({ notes: nextNotes, tags: nextTags }),
         });
-      } catch {}
-      build.title = titleFromAuthor(build.author);
-      build.notes = nextNotes;
-      build.tags = nextTags;
-      saveBuilds();
+        if (status === 401) {
+          showToast("Sign in to edit builds.");
+          openAuthModal();
+          return;
+        }
+        if (!ok) {
+          showToast((data && data.error) || "Could not save changes.", null, null, 4000, true);
+          return;
+        }
+        if (data && data.post) {
+          const updated = normalizeBuild(data.post, 0);
+          if (updated) Object.assign(build, updated);
+        } else {
+          build.title = titleFromAuthor(build.author);
+          build.notes = nextNotes;
+          build.tags = nextTags;
+        }
+      } catch {
+        showToast("Could not reach the server to save changes.", null, null, 4000, true);
+        return;
+      }
       renderBuilds();
       if (activeBuildId === build.id) renderDetail(build);
       closeEditModal();
@@ -1988,7 +2109,7 @@
         return;
       }
       if (builds.some((b) => parseStrictBuildUrl(b.url) === cleanUrl)) {
-        setAddStatus("That build is already in your list.");
+        setAddStatus("That build has already been posted.", true);
         return;
       }
 
@@ -2001,6 +2122,7 @@
       }
       newBuild.tags = sanitizeTags([...addSelectedTags]);
 
+      setAddStatus("Publishing build…");
       try {
         const { ok, status, data } = await apiFetch("/api/posts", {
           method: "POST",
@@ -2019,16 +2141,23 @@
           openAuthModal();
           return;
         }
-        if (ok && data) {
+        if (!ok) {
+          const msg = (data && data.error) || `Could not publish build (${status}).`;
+          setAddStatus(msg, true);
+          showToast(msg, null, null, 4000, true);
+          return;
+        }
+        if (data) {
           const created = normalizeBuild(data.post || data, 0);
           if (created) Object.assign(newBuild, created);
         }
       } catch {
-        // Offline / local fallback
+        setAddStatus("Could not reach the server. Please try again.", true);
+        showToast("Could not reach the server. Please try again.", null, null, 4000, true);
+        return;
       }
 
       builds.unshift(newBuild);
-      saveBuilds();
       renderBuilds();
 
       setAddStatus(`Added "${newBuild.title}".`);
