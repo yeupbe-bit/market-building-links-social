@@ -120,10 +120,16 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
   </header>
 
     <div class="page-head">
-      <span class="tag">Community Builds <span id="buildCount" class="count">0</span></span>
+      <nav class="feed-tabs" aria-label="Build feeds">
+        <button id="feedTabNew" type="button" class="feed-tab active" data-feed="newest" aria-pressed="true">New Builds</button>
+        <button id="feedTabPopular" type="button" class="feed-tab" data-feed="popular" aria-pressed="false">Popular Builds</button>
+        <button id="feedTabRandom" type="button" class="feed-tab" data-feed="random" aria-pressed="false">Random Builds</button>
+        <button id="feedTabProfile" type="button" class="feed-tab" data-feed="profile" aria-pressed="false">My Profile</button>
+      </nav>
+      <span class="tag"><span id="feedCountLabel">Community Builds</span> <span id="buildCount" class="count">0</span></span>
     </div>
 
-    <div class="toolbar">
+    <div id="feedToolbar" class="toolbar">
       <div class="search-wrap">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"
              stroke-linecap="round" stroke-linejoin="round">
@@ -174,6 +180,32 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
         <button id="tagFilterClearBtn" class="tag-filter-clear" type="button" aria-label="Clear all filters">Clear filters</button>
       </div>
     </div>
+
+    <section id="profileView" class="profile-view" aria-label="Your profile" hidden>
+      <div class="profile-card">
+        <div class="profile-identity">
+          <div id="profileAvatar" class="profile-avatar" aria-hidden="true">?</div>
+          <div>
+            <div class="profile-name-row">
+              <h2 id="profileUsername" class="profile-username">@user</h2>
+              <span id="profileRoleBadge" class="profile-role-badge" hidden>Admin</span>
+            </div>
+            <p class="profile-stats">
+              <span><strong id="profilePostCount">0</strong> builds posted</span>
+              <span aria-hidden="true">·</span>
+              <span><strong id="profileLikeCount">0</strong> total likes</span>
+            </p>
+          </div>
+        </div>
+        <div class="profile-actions">
+          <button id="profileBackBtn" type="button" class="btn-outline">Back to Feed</button>
+          <button id="profileAddBtn" type="button" class="btn-primary">Add Build</button>
+          <button id="profileAdminBtn" type="button" class="btn-secondary" hidden>Admin Panel</button>
+          <button id="profileLogoutBtn" type="button" class="btn-danger">Sign Out</button>
+        </div>
+      </div>
+      <div id="profileBuildsGrid" class="main-container" aria-label="Your posted builds" aria-live="polite"></div>
+    </section>
 
     <section id="buildsGrid" class="main-container" aria-label="Community builds" aria-live="polite"></section>
   </main>
@@ -388,6 +420,7 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
             </div>
           </div>
           <div class="io-actions">
+            <button id="authProfileBtn" type="button" class="btn-primary">My Profile</button>
             <button id="authAdminBtn" type="button" class="btn-secondary" hidden>Admin Panel</button>
             <button id="logoutBtn" type="button" class="btn-danger">Sign Out</button>
           </div>

@@ -535,46 +535,70 @@ async function handleListPosts(request: Request, env: Env, url: URL): Promise<Re
   const limit = Number.isFinite(limitRaw) ? Math.min(100, Math.max(1, Math.trunc(limitRaw))) : 50;
   const offset = Number.isFinite(offsetRaw) ? Math.max(0, Math.trunc(offsetRaw)) : 0;
 
+  const userIdParam = url.searchParams.get("user_id");
+  let filterUserId: number | null = null;
+  if (userIdParam !== null && userIdParam !== "") {
+    const parsedUserId = Number(userIdParam);
+    if (!Number.isInteger(parsedUserId) || parsedUserId <= 0) {
+      return errorResponse("Invalid user_id parameter.", 400);
+    }
+    filterUserId = parsedUserId;
+  }
+
   const currentUser = await getAuthenticatedUser(request, env);
   const viewerId = currentUser ? currentUser.id : -1;
+  const isViewingOwnPosts = filterUserId !== null && currentUser !== null && filterUserId === currentUser.id;
+  const statusCondition = isViewingOwnPosts ? "status != 'removed'" : "status = 'active'";
+  const qualifiedStatusCondition = isViewingOwnPosts ? "p.status != 'removed'" : "p.status = 'active'";
 
   if (sortParam === "random") {
-    const bounds = await env.DB.prepare(
-      `SELECT COUNT(*) AS total, MIN(id) AS min_id, MAX(id) AS max_id
-       FROM posts
-       WHERE status = 'active'`
-    ).first<{ total: number; min_id: number | null; max_id: number | null }>();
+    const boundsStmt = filterUserId !== null
+      ? env.DB.prepare(
+          `SELECT COUNT(*) AS total, MIN(id) AS min_id, MAX(id) AS max_id
+           FROM posts
+           WHERE ${statusCondition} AND user_id = ?`
+        ).bind(filterUserId)
+      : env.DB.prepare(
+          `SELECT COUNT(*) AS total, MIN(id) AS min_id, MAX(id) AS max_id
+           FROM posts
+           WHERE ${statusCondition}`
+        );
+
+    const bounds = await boundsStmt.first<{ total: number; min_id: number | null; max_id: number | null }>();
 
     if (!bounds || bounds.total === 0 || bounds.min_id === null || bounds.max_id === null) {
       return jsonResponse({ posts: [], sort: "random", limit, offset: 0 });
     }
 
     const pivot = randomIntInclusive(bounds.min_id, bounds.max_id);
+    const userFilterClause = filterUserId !== null ? "AND p.user_id = ?" : "";
+    const firstBind = filterUserId !== null ? [viewerId, filterUserId, pivot, limit] : [viewerId, pivot, limit];
     const firstBatch = await env.DB.prepare(
       `SELECT p.*, u.username,
               EXISTS(SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = ?) AS liked_by_me
        FROM posts p
        JOIN users u ON u.id = p.user_id
-       WHERE p.status = 'active' AND p.id >= ?
+       WHERE ${qualifiedStatusCondition} ${userFilterClause} AND p.id >= ?
        ORDER BY p.id ASC
        LIMIT ?`
     )
-      .bind(viewerId, pivot, limit)
+      .bind(...firstBind)
       .all<PostRow>();
 
     let rows = firstBatch.results ?? [];
     if (rows.length < limit) {
       const remaining = limit - rows.length;
+      const wrapBind = filterUserId !== null ? [viewerId, filterUserId, pivot, remaining] : [viewerId, pivot, remaining];
       const wrapBatch = await env.DB.prepare(
         `SELECT p.*, u.username,
                 EXISTS(SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = ?) AS liked_by_me
          FROM posts p
          JOIN users u ON u.id = p.user_id
-         WHERE p.status = 'active' AND p.id < ?
+         WHERE ${qualifiedStatusCondition} ${userFilterClause} AND p.id < ?
          ORDER BY p.id ASC
          LIMIT ?`
       )
-        .bind(viewerId, pivot, remaining)
+        .bind(...wrapBind)
         .all<PostRow>();
       rows = rows.concat(wrapBatch.results ?? []);
     }
@@ -592,16 +616,19 @@ async function handleListPosts(request: Request, env: Env, url: URL): Promise<Re
       ? "p.like_count DESC, p.created_at DESC"
       : "p.created_at DESC, p.id DESC";
 
+  const userFilterClause = filterUserId !== null ? "AND p.user_id = ?" : "";
+  const listBind = filterUserId !== null ? [viewerId, filterUserId, limit, offset] : [viewerId, limit, offset];
+
   const result = await env.DB.prepare(
     `SELECT p.*, u.username,
             EXISTS(SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = ?) AS liked_by_me
      FROM posts p
      JOIN users u ON u.id = p.user_id
-     WHERE p.status = 'active'
+     WHERE ${qualifiedStatusCondition} ${userFilterClause}
      ORDER BY ${orderBy}
      LIMIT ? OFFSET ?`
   )
-    .bind(viewerId, limit, offset)
+    .bind(...listBind)
     .all<PostRow>();
 
   return jsonResponse({

@@ -138,6 +138,23 @@
     /* Element refs */
     const buildsGrid    = document.getElementById("buildsGrid");
     const buildCount    = document.getElementById("buildCount");
+    const feedCountLabel = document.getElementById("feedCountLabel");
+    const feedToolbar   = document.getElementById("feedToolbar");
+    const feedTabNew    = document.getElementById("feedTabNew");
+    const feedTabPopular = document.getElementById("feedTabPopular");
+    const feedTabRandom = document.getElementById("feedTabRandom");
+    const feedTabProfile = document.getElementById("feedTabProfile");
+    const profileView   = document.getElementById("profileView");
+    const profileAvatar = document.getElementById("profileAvatar");
+    const profileUsername = document.getElementById("profileUsername");
+    const profileRoleBadge = document.getElementById("profileRoleBadge");
+    const profilePostCount = document.getElementById("profilePostCount");
+    const profileLikeCount = document.getElementById("profileLikeCount");
+    const profileBackBtn = document.getElementById("profileBackBtn");
+    const profileAddBtn = document.getElementById("profileAddBtn");
+    const profileAdminBtn = document.getElementById("profileAdminBtn");
+    const profileLogoutBtn = document.getElementById("profileLogoutBtn");
+    const profileBuildsGrid = document.getElementById("profileBuildsGrid");
     const favCount      = document.getElementById("favCount");
     const searchInput   = document.getElementById("searchInput");
     const sortSelect    = document.getElementById("sortSelect");
@@ -226,6 +243,7 @@
     const authSubmitBtn      = document.getElementById("authSubmitBtn");
     const accountSummaryName = document.getElementById("accountSummaryName");
     const accountSummaryRole = document.getElementById("accountSummaryRole");
+    const authProfileBtn     = document.getElementById("authProfileBtn");
     const authAdminBtn       = document.getElementById("authAdminBtn");
     const logoutBtn          = document.getElementById("logoutBtn");
 
@@ -256,6 +274,10 @@
     let importing = false;
     let isLoadingBuilds = true;
     let buildsLoadError = "";
+    let viewMode = "feed";
+    let profileBuilds = [];
+    let isLoadingProfile = false;
+    let profileLoadError = "";
     let searchQuery = "";
     let favOnly = false;
     let sortMode = localStorage.getItem(SORT_KEY) || "newest";
@@ -692,8 +714,10 @@
         showToast("Could not reach the server to delete this build.", null, null, 4000, true);
         return;
       }
-      builds.splice(idx, 1);
+      builds = builds.filter((b) => String(b.id) !== String(removed.id));
+      profileBuilds = profileBuilds.filter((b) => String(b.id) !== String(removed.id));
       renderBuilds();
+      if (viewMode === "profile") renderProfile();
       closeModal();
       showToast("Build deleted.");
     }
@@ -1087,8 +1111,14 @@
         rescrapeBuildImage(build, modalImg);
       }
       modalTitle.textContent = build.title;
-      modalAuthor.textContent = "";
-      modalAuthor.hidden = true;
+      const postedBy = build.username || build.author;
+      if (postedBy) {
+        modalAuthor.textContent = `Posted by @${postedBy}`;
+        modalAuthor.hidden = false;
+      } else {
+        modalAuthor.textContent = "";
+        modalAuthor.hidden = true;
+      }
 
       const metaParts = [];
       if (build.addedAt) metaParts.push(`Added ${formatDate(build.addedAt)}`);
@@ -1336,6 +1366,11 @@
       titleEl.textContent = build.title;
       titleEl.title = build.title;
 
+      const postedByEl = document.createElement("p");
+      postedByEl.className = "card-posted-by";
+      const postedByName = build.username || build.author || "community";
+      postedByEl.innerHTML = `Posted by <span>@${esc(postedByName)}</span>`;
+      postedByEl.title = `Posted by @${postedByName}`;
 
       const tagsWrap = document.createElement("div");
       tagsWrap.className = "card-tags";
@@ -1389,7 +1424,7 @@
       });
 
       actions.append(openBtn, likeBtn, copyBtn);
-      body.append(titleEl);
+      body.append(titleEl, postedByEl);
       if (shownTags.length) body.append(tagsWrap);
       body.append(actions);
       card.append(media, body);
@@ -1613,6 +1648,123 @@
       authSubmitBtn.textContent = isReg ? "Create Account" : "Sign In";
       setAuthStatus("");
     }
+    function syncFeedTabs() {
+      const tabs = [
+        [feedTabNew, viewMode === "feed" && sortMode === "newest"],
+        [feedTabPopular, viewMode === "feed" && sortMode === "popular"],
+        [feedTabRandom, viewMode === "feed" && sortMode === "random"],
+        [feedTabProfile, viewMode === "profile"],
+      ];
+      for (const [el, active] of tabs) {
+        if (!el) continue;
+        el.classList.toggle("active", active);
+        el.setAttribute("aria-pressed", active ? "true" : "false");
+      }
+      if (feedCountLabel) {
+        if (viewMode === "profile") feedCountLabel.textContent = "Your Builds";
+        else if (sortMode === "popular") feedCountLabel.textContent = "Popular Builds";
+        else if (sortMode === "random") feedCountLabel.textContent = "Random Builds";
+        else feedCountLabel.textContent = "New Builds";
+      }
+    }
+
+    function renderProfile() {
+      if (!profileView || !profileBuildsGrid) return;
+      if (!currentUser) {
+        closeProfileView();
+        return;
+      }
+      const uname = currentUser.username || "User";
+      const admin = isAdminUser();
+      if (profileAvatar) profileAvatar.textContent = uname.charAt(0).toUpperCase();
+      if (profileUsername) profileUsername.textContent = `@${uname}`;
+      if (profileRoleBadge) profileRoleBadge.hidden = !admin;
+      if (profileAdminBtn) profileAdminBtn.hidden = !admin;
+
+      const totalLikes = profileBuilds.reduce((sum, b) => sum + Number(b.likesCount || 0), 0);
+      if (profilePostCount) profilePostCount.textContent = String(profileBuilds.length);
+      if (profileLikeCount) profileLikeCount.textContent = String(totalLikes);
+      if (viewMode === "profile") buildCount.textContent = String(profileBuilds.length);
+
+      profileBuildsGrid.innerHTML = "";
+      if (isLoadingProfile && !profileBuilds.length) {
+        profileBuildsGrid.appendChild(createEmptyState(
+          `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>`,
+          "Loading your builds…",
+          "Fetching the links you have posted."
+        ));
+        return;
+      }
+      if (profileLoadError && !profileBuilds.length) {
+        profileBuildsGrid.appendChild(createEmptyState(
+          `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>`,
+          "Unable to load your profile",
+          profileLoadError,
+          "Retry",
+          loadProfilePosts
+        ));
+        return;
+      }
+      if (!profileBuilds.length) {
+        profileBuildsGrid.appendChild(createEmptyState(
+          `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>`,
+          "No builds posted yet",
+          "Share your first Static Shift Racing build link and it will appear on your profile.",
+          "Add a build",
+          openAddModal
+        ));
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      for (const build of profileBuilds) frag.appendChild(createCard(build));
+      profileBuildsGrid.appendChild(frag);
+    }
+
+    async function loadProfilePosts() {
+      if (!currentUser || currentUser.id == null) return false;
+      isLoadingProfile = true;
+      profileLoadError = "";
+      renderProfile();
+      try {
+        const { ok, status, data } = await apiFetch(`/api/posts?user_id=${encodeURIComponent(currentUser.id)}&limit=100`);
+        if (!ok) throw new Error((data && data.error) || `Server error (${status})`);
+        const rows = Array.isArray(data) ? data : (Array.isArray(data.posts) ? data.posts : []);
+        profileBuilds = rows.map((r, i) => normalizeBuild(r, i)).filter(Boolean);
+        isLoadingProfile = false;
+        profileLoadError = "";
+        renderProfile();
+        return true;
+      } catch (err) {
+        isLoadingProfile = false;
+        profileLoadError = (err && err.message) || "Could not load your builds.";
+        renderProfile();
+        return false;
+      }
+    }
+
+    function openProfileView() {
+      if (!currentUser) {
+        showToast("Sign in to view your profile.");
+        openAuthModal();
+        return;
+      }
+      viewMode = "profile";
+      if (feedToolbar) feedToolbar.hidden = true;
+      if (buildsGrid) buildsGrid.hidden = true;
+      if (profileView) profileView.hidden = false;
+      syncFeedTabs();
+      loadProfilePosts();
+    }
+
+    function closeProfileView() {
+      viewMode = "feed";
+      if (profileView) profileView.hidden = true;
+      if (feedToolbar) feedToolbar.hidden = false;
+      if (buildsGrid) buildsGrid.hidden = false;
+      syncFeedTabs();
+      renderBuilds();
+    }
+
     function updateAuthUi() {
       const signedIn = !!currentUser;
       const admin = isAdminUser();
@@ -1622,14 +1774,18 @@
       accountBtn.title = signedIn ? `Signed in as ${currentUser.username}${admin ? " (admin)" : ""}` : "Sign In";
       if (menuAdmin) menuAdmin.hidden = !admin;
       if (authAdminBtn) authAdminBtn.hidden = !admin;
+      if (profileAdminBtn) profileAdminBtn.hidden = !admin;
       authLoggedOutView.hidden = signedIn;
       authLoggedInView.hidden = !signedIn;
       if (signedIn) {
         authModalSub.textContent = "Signed in";
         accountSummaryName.textContent = currentUser.username || "User";
         accountSummaryRole.textContent = admin ? "Role: Admin" : `Role: ${currentUser.role || "user"}`;
+        if (viewMode === "profile") renderProfile();
       } else {
         authModalSub.textContent = "Sign in or create an account";
+        profileBuilds = [];
+        if (viewMode === "profile") closeProfileView();
       }
     }
     function openAuthModal() {
@@ -1877,7 +2033,8 @@
     authModal.addEventListener("click", (e) => { if (e.target === authModal) closeAuthModal(); });
     authTabLogin.addEventListener("click", () => setAuthMode("login"));
     authTabRegister.addEventListener("click", () => setAuthMode("register"));
-    authAdminBtn.addEventListener("click", () => { closeAuthModal(); openAdminModal(); });
+    if (authProfileBtn) authProfileBtn.addEventListener("click", () => { closeAuthModal(); openProfileView(); });
+    if (authAdminBtn) authAdminBtn.addEventListener("click", () => { closeAuthModal(); openAdminModal(); });
     authForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const username = authUsername.value.trim();
@@ -1910,7 +2067,7 @@
         authSubmitBtn.disabled = false;
       }
     });
-    logoutBtn.addEventListener("click", async () => {
+    async function performLogout() {
       try { await apiFetch("/api/auth/logout", { method: "POST" }); } catch {}
       setAuthToken("");
       currentUser = null;
@@ -1918,7 +2075,28 @@
       closeAuthModal();
       showToast("Signed out.");
       loadPostsFromApi();
-    });
+    }
+    logoutBtn.addEventListener("click", performLogout);
+    if (profileBackBtn) profileBackBtn.addEventListener("click", closeProfileView);
+    if (profileAddBtn) profileAddBtn.addEventListener("click", openAddModal);
+    if (profileAdminBtn) profileAdminBtn.addEventListener("click", openAdminModal);
+    if (profileLogoutBtn) profileLogoutBtn.addEventListener("click", performLogout);
+
+    function selectFeedSort(mode) {
+      sortMode = mode;
+      sortSelect.value = mode;
+      try { localStorage.setItem(SORT_KEY, sortMode); } catch {}
+      if (viewMode === "profile") {
+        closeProfileView();
+      } else {
+        syncFeedTabs();
+      }
+      loadPostsFromApi();
+    }
+    if (feedTabNew) feedTabNew.addEventListener("click", () => selectFeedSort("newest"));
+    if (feedTabPopular) feedTabPopular.addEventListener("click", () => selectFeedSort("popular"));
+    if (feedTabRandom) feedTabRandom.addEventListener("click", () => selectFeedSort("random"));
+    if (feedTabProfile) feedTabProfile.addEventListener("click", openProfileView);
 
     reportCloseBtn.addEventListener("click", closeReportModal);
     reportCancelBtn.addEventListener("click", closeReportModal);
@@ -1977,6 +2155,7 @@
     sortSelect.addEventListener("change", () => {
       sortMode = sortSelect.value;
       try { localStorage.setItem(SORT_KEY, sortMode); } catch {}
+      syncFeedTabs();
       if (["newest", "popular", "random"].includes(sortMode)) {
         loadPostsFromApi();
       } else {
@@ -2256,6 +2435,7 @@
       }
     });
 
+    syncFeedTabs();
     renderBuilds();
     fetchCurrentUser();
     loadPostsFromApi();
