@@ -1,12 +1,28 @@
+export interface EmailSenderBinding {
+  send(message: {
+    from: string | { email: string; name?: string };
+    to: string | string[];
+    subject: string;
+    text?: string;
+    html?: string;
+  }): Promise<{ messageId?: string } | void>;
+}
+
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
+  EMAIL?: EmailSenderBinding;
+  EMAIL_FROM?: string;
+  RESEND_API_KEY?: string;
+  APP_NAME?: string;
 }
 
 interface UserRow {
   id: number;
   username: string;
   password_hash: string;
+  email: string | null;
+  email_verified: number;
   role: "user" | "admin";
   is_banned: number;
   banned_at: number | null;
@@ -19,6 +35,8 @@ interface PublicUser {
   role: "user" | "admin";
   is_banned: number;
   created_at: number;
+  email?: string | null;
+  email_verified?: boolean;
 }
 
 interface PostRow {
@@ -76,6 +94,11 @@ const REPORT_QUARANTINE_THRESHOLD = 3;
 const FEED_PAGE_SIZE = 20;
 const MAX_HTML_BYTES = 2 * 1024 * 1024;
 const SCRAPE_TIMEOUT_MS = 8_000;
+const VERIFICATION_CODE_LENGTH = 4;
+const VERIFICATION_CODE_TTL_SECONDS = 15 * 60; // 15 minutes
+const VERIFICATION_CODE_RESEND_COOLDOWN_SECONDS = 60;
+const VERIFICATION_CODE_MAX_ATTEMPTS = 5;
+const VERIFICATION_CODE_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const VALID_REPORT_REASONS = new Set([
   "spam",
   "scam",
@@ -141,11 +164,26 @@ function ensureSchema(db: D1Database): Promise<void> {
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           username TEXT NOT NULL UNIQUE COLLATE NOCASE,
           password_hash TEXT NOT NULL,
+          email TEXT,
+          email_verified INTEGER NOT NULL DEFAULT 0 CHECK (email_verified IN (0, 1)),
           role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
           is_banned INTEGER NOT NULL DEFAULT 0 CHECK (is_banned IN (0, 1)),
           banned_at INTEGER,
           created_at INTEGER NOT NULL DEFAULT (unixepoch())
         )`,
+        `CREATE TABLE IF NOT EXISTS verification_codes (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          purpose TEXT NOT NULL CHECK (purpose IN ('email_verify', 'password_reset')),
+          target_email TEXT NOT NULL,
+          code_hash TEXT NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          expires_at INTEGER NOT NULL,
+          used_at INTEGER,
+          created_at INTEGER NOT NULL DEFAULT (unixepoch())
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_verification_codes_user_purpose ON verification_codes (user_id, purpose, created_at DESC)`,
+        `CREATE INDEX IF NOT EXISTS idx_verification_codes_email_purpose ON verification_codes (target_email, purpose, created_at DESC)`,
         `CREATE TABLE IF NOT EXISTS sessions (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -238,6 +276,19 @@ function ensureSchema(db: D1Database): Promise<void> {
         `CREATE INDEX IF NOT EXISTS idx_moderation_events_created ON moderation_events (created_at DESC)`,
       ];
       await db.batch(statements.map((sql) => db.prepare(sql)));
+
+      // Safe additive column migration for existing production users table
+      const userCols = await db.prepare("PRAGMA table_info(users)").all<{ name: string }>();
+      const userColNames = new Set((userCols.results ?? []).map((c) => c.name));
+      if (!userColNames.has("email")) {
+        await db.prepare("ALTER TABLE users ADD COLUMN email TEXT").run();
+      }
+      if (!userColNames.has("email_verified")) {
+        await db.prepare("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0").run();
+      }
+      await db
+        .prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users (email) WHERE email IS NOT NULL AND email != ''")
+        .run();
 
       // Safe additive column migration for existing production reports table
       const reportCols = await db.prepare("PRAGMA table_info(reports)").all<{ name: string }>();
@@ -408,6 +459,14 @@ function toPublicUser(u: UserRow): PublicUser {
   };
 }
 
+function toSelfUser(u: UserRow): PublicUser {
+  return {
+    ...toPublicUser(u),
+    email: u.email ?? null,
+    email_verified: Boolean(u.email && u.email_verified === 1),
+  };
+}
+
 async function getAuthenticatedUser(request: Request, env: Env): Promise<UserRow | null> {
   const cookies = parseCookies(request);
   const token = cookies[SESSION_COOKIE_NAME];
@@ -415,7 +474,7 @@ async function getAuthenticatedUser(request: Request, env: Env): Promise<UserRow
 
   const tokenHash = await sha256Hex(token);
   const row = await env.DB.prepare(
-    `SELECT u.id, u.username, u.password_hash, u.role, u.is_banned, u.banned_at, u.created_at, s.expires_at
+    `SELECT u.id, u.username, u.password_hash, u.email, u.email_verified, u.role, u.is_banned, u.banned_at, u.created_at, s.expires_at
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ?`
@@ -444,6 +503,118 @@ async function createSession(userId: number, env: Env): Promise<string> {
     .bind(userId, tokenHash, expiresAt)
     .run();
   return token;
+}
+
+function normalizeEmail(raw: unknown): string | null {
+  const val = String(raw ?? "").trim().toLowerCase();
+  if (!val || val.length > 254) return null;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(val)) return null;
+  return val;
+}
+
+function normalizeVerificationCode(raw: unknown): string | null {
+  const val = String(raw ?? "").trim().toUpperCase().replace(/[^0-9A-Z]/g, "");
+  if (val.length !== VERIFICATION_CODE_LENGTH) return null;
+  return val;
+}
+
+function generateVerificationCode(): string {
+  const alphabetLen = VERIFICATION_CODE_ALPHABET.length; // 36
+  const limit = 256 - (256 % alphabetLen); // 252, unbiased rejection sampling
+  let code = "";
+  const buf = new Uint8Array(16);
+  while (code.length < VERIFICATION_CODE_LENGTH) {
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < buf.length && code.length < VERIFICATION_CODE_LENGTH; i++) {
+      if (buf[i] < limit) {
+        code += VERIFICATION_CODE_ALPHABET[buf[i] % alphabetLen];
+      }
+    }
+  }
+  return code;
+}
+
+async function hashVerificationCode(
+  code: string,
+  userId: number,
+  purpose: "email_verify" | "password_reset",
+  email: string
+): Promise<string> {
+  return sha256Hex(`${purpose}:${userId}:${email.toLowerCase()}:${code.toUpperCase()}`);
+}
+
+function isEmailDeliveryConfigured(env: Env): boolean {
+  const hasFrom = Boolean(env.EMAIL_FROM && env.EMAIL_FROM.trim());
+  return Boolean((env.EMAIL && hasFrom) || (env.RESEND_API_KEY && hasFrom));
+}
+
+function escapeHtml(text: string): string {
+  return String(text ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+async function sendTransactionalEmail(
+  env: Env,
+  params: { to: string; subject: string; text: string; html: string }
+): Promise<{ ok: true } | { ok: false; error: string; notConfigured?: boolean }> {
+  const fromAddress = (env.EMAIL_FROM || "").trim();
+  const appName = (env.APP_NAME || "Static Build Hub").trim();
+
+  if (env.EMAIL && fromAddress) {
+    try {
+      await env.EMAIL.send({
+        from: { email: fromAddress, name: appName },
+        to: params.to,
+        subject: params.subject,
+        text: params.text,
+        html: params.html,
+      });
+      return { ok: true };
+    } catch (err) {
+      console.error("Cloudflare EMAIL binding send failed:", err);
+      const msg = err instanceof Error ? err.message : "Failed to send email.";
+      return { ok: false, error: msg };
+    }
+  }
+
+  if (env.RESEND_API_KEY && fromAddress) {
+    try {
+      const res = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${env.RESEND_API_KEY.trim()}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from: `${appName} <${fromAddress}>`,
+          to: [params.to],
+          subject: params.subject,
+          text: params.text,
+          html: params.html,
+        }),
+      });
+      if (!res.ok) {
+        const bodyText = await res.text().catch(() => "");
+        console.error("Resend email send failed:", res.status, bodyText);
+        return { ok: false, error: `Email provider rejected request (${res.status}).` };
+      }
+      return { ok: true };
+    } catch (err) {
+      console.error("Resend email fetch error:", err);
+      return { ok: false, error: "Could not reach email provider." };
+    }
+  }
+
+  return {
+    ok: false,
+    notConfigured: true,
+    error:
+      "Email sending is not configured yet. Connect a domain to Cloudflare Email Service (with send_email binding + EMAIL_FROM) or configure RESEND_API_KEY + EMAIL_FROM.",
+  };
 }
 
 function parseStrictBuildUrl(raw: string): { buildId: string; url: string } | null {
@@ -934,11 +1105,13 @@ function formatPost(row: PostRow) {
 // --- Auth Handlers ---
 
 async function handleRegister(request: Request, env: Env): Promise<Response> {
-  const body = await readJsonBody<{ username?: unknown; password?: unknown }>(request);
+  const body = await readJsonBody<{ username?: unknown; password?: unknown; email?: unknown }>(request);
   if (!body) return errorResponse("Invalid JSON body.", 400);
 
   const username = String(body.username ?? "").trim();
   const password = String(body.password ?? "");
+  const rawEmail = body.email != null ? String(body.email).trim() : "";
+  const email = rawEmail ? normalizeEmail(rawEmail) : null;
 
   if (!/^[a-zA-Z0-9_-]{3,32}$/.test(username)) {
     return errorResponse("Username must be 3-32 characters (letters, numbers, _ or -).", 400);
@@ -946,28 +1119,37 @@ async function handleRegister(request: Request, env: Env): Promise<Response> {
   if (password.length < 8 || password.length > 128) {
     return errorResponse("Password must be 8-128 characters.", 400);
   }
+  if (rawEmail && !email) {
+    return errorResponse("Please enter a valid email address or leave it blank.", 400);
+  }
 
   const passwordHash = await hashPassword(password);
 
   try {
     const inserted = await env.DB.prepare(
-      `INSERT INTO users (username, password_hash, role)
-       VALUES (?, ?, 'user')
-       RETURNING id, username, password_hash, role, is_banned, banned_at, created_at`
+      `INSERT INTO users (username, password_hash, email, email_verified, role)
+       VALUES (?, ?, ?, 0, 'user')
+       RETURNING id, username, password_hash, email, email_verified, role, is_banned, banned_at, created_at`
     )
-      .bind(username, passwordHash)
+      .bind(username, passwordHash, email)
       .first<UserRow>();
 
     if (!inserted) return errorResponse("Failed to create user.", 500);
 
     const token = await createSession(inserted.id, env);
     return jsonResponse(
-      { user: toPublicUser(inserted) },
+      {
+        user: toSelfUser(inserted),
+        email_configured: isEmailDeliveryConfigured(env),
+      },
       201,
       { "Set-Cookie": buildSessionCookie(token, SESSION_TTL_SECONDS) }
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
+    if (msg.includes("UNIQUE") && msg.includes("email")) {
+      return errorResponse("That email is already linked to another account.", 409);
+    }
     if (msg.includes("UNIQUE")) {
       return errorResponse("Username is already taken.", 409);
     }
@@ -986,7 +1168,7 @@ async function handleLogin(request: Request, env: Env): Promise<Response> {
   }
 
   const user = await env.DB.prepare(
-    `SELECT id, username, password_hash, role, is_banned, banned_at, created_at
+    `SELECT id, username, password_hash, email, email_verified, role, is_banned, banned_at, created_at
      FROM users
      WHERE username = ?`
   )
@@ -1004,7 +1186,10 @@ async function handleLogin(request: Request, env: Env): Promise<Response> {
 
   const token = await createSession(user.id, env);
   return jsonResponse(
-    { user: toPublicUser(user) },
+    {
+      user: toSelfUser(user),
+      email_configured: isEmailDeliveryConfigured(env),
+    },
     200,
     { "Set-Cookie": buildSessionCookie(token, SESSION_TTL_SECONDS) }
   );
@@ -1027,9 +1212,421 @@ async function handleLogout(request: Request, env: Env): Promise<Response> {
 async function handleMe(request: Request, env: Env): Promise<Response> {
   const user = await getAuthenticatedUser(request, env);
   if (!user) {
-    return jsonResponse({ user: null }, 401);
+    return jsonResponse({ user: null, email_configured: isEmailDeliveryConfigured(env) }, 401);
   }
-  return jsonResponse({ user: toPublicUser(user) }, 200);
+  return jsonResponse({ user: toSelfUser(user), email_configured: isEmailDeliveryConfigured(env) }, 200);
+}
+
+async function handleRequestEmailCode(request: Request, env: Env): Promise<Response> {
+  const user = await getAuthenticatedUser(request, env);
+  if (!user) return errorResponse("Authentication required.", 401);
+
+  const body = await readJsonBody<{ email?: unknown }>(request);
+  if (!body) return errorResponse("Invalid JSON body.", 400);
+
+  const email = normalizeEmail(body.email);
+  if (!email) {
+    return errorResponse("Please enter a valid email address.", 400);
+  }
+
+  const existingOwner = await env.DB.prepare(
+    "SELECT id FROM users WHERE email = ? AND id != ? LIMIT 1"
+  )
+    .bind(email, user.id)
+    .first<{ id: number }>();
+  if (existingOwner) {
+    return errorResponse("That email is already linked to another account.", 409);
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const recent = await env.DB.prepare(
+    `SELECT created_at FROM verification_codes
+     WHERE user_id = ? AND purpose = 'email_verify'
+     ORDER BY created_at DESC LIMIT 1`
+  )
+    .bind(user.id)
+    .first<{ created_at: number }>();
+  if (recent && now - recent.created_at < VERIFICATION_CODE_RESEND_COOLDOWN_SECONDS) {
+    const wait = VERIFICATION_CODE_RESEND_COOLDOWN_SECONDS - (now - recent.created_at);
+    return errorResponse(`Please wait ${wait}s before requesting another code.`, 429);
+  }
+
+  const code = generateVerificationCode();
+  const codeHash = await hashVerificationCode(code, user.id, "email_verify", email);
+  const expiresAt = now + VERIFICATION_CODE_TTL_SECONDS;
+
+  await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE verification_codes SET used_at = ? WHERE user_id = ? AND purpose = 'email_verify' AND used_at IS NULL"
+    ).bind(now, user.id),
+    env.DB.prepare(
+      `INSERT INTO verification_codes (user_id, purpose, target_email, code_hash, expires_at)
+       VALUES (?, 'email_verify', ?, ?, ?)`
+    ).bind(user.id, email, codeHash, expiresAt),
+  ]);
+
+  const appName = (env.APP_NAME || "Static Build Hub").trim();
+  const sent = await sendTransactionalEmail(env, {
+    to: email,
+    subject: `${appName} — Verify your recovery email`,
+    text: `Hi @${user.username},\n\nYour 4-character verification code is:\n\n${code}\n\nThis code expires in 15 minutes. If you didn't request this, you can safely ignore this email.`,
+    html: `
+      <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;background:#0e171e;color:#eaf2f7;border-radius:12px;">
+        <h2 style="margin:0 0 12px;color:#61fda9;">${escapeHtml(appName)}</h2>
+        <p style="margin:0 0 12px;">Hi <strong>@${escapeHtml(user.username)}</strong>,</p>
+        <p style="margin:0 0 16px;">Enter this 4-character code to verify your recovery email:</p>
+        <div style="font-size:28px;font-weight:800;letter-spacing:0.3em;text-align:center;padding:14px;background:#16222d;border:1px solid #36d794;border-radius:8px;color:#fff;margin-bottom:16px;">${escapeHtml(code)}</div>
+        <p style="margin:0;font-size:13px;color:#8fa5b5;">This code expires in 15 minutes. If you didn't request this, you can ignore this email.</p>
+      </div>
+    `,
+  });
+
+  if (!sent.ok) {
+    return jsonResponse(
+      { error: sent.error, email_configured: !sent.notConfigured },
+      sent.notConfigured ? 503 : 502
+    );
+  }
+
+  return jsonResponse({
+    ok: true,
+    email,
+    expires_in: VERIFICATION_CODE_TTL_SECONDS,
+    message: `A 4-character verification code was sent to ${email}.`,
+  });
+}
+
+async function handleVerifyEmailCode(request: Request, env: Env): Promise<Response> {
+  const user = await getAuthenticatedUser(request, env);
+  if (!user) return errorResponse("Authentication required.", 401);
+
+  const body = await readJsonBody<{ email?: unknown; code?: unknown }>(request);
+  if (!body) return errorResponse("Invalid JSON body.", 400);
+
+  const email = normalizeEmail(body.email);
+  const code = normalizeVerificationCode(body.code);
+  if (!email) return errorResponse("Please enter a valid email address.", 400);
+  if (!code) return errorResponse("Enter the 4-character code (letters and numbers).", 400);
+
+  const now = Math.floor(Date.now() / 1000);
+  const row = await env.DB.prepare(
+    `SELECT id, code_hash, attempts, expires_at
+     FROM verification_codes
+     WHERE user_id = ? AND purpose = 'email_verify' AND target_email = ? AND used_at IS NULL
+     ORDER BY created_at DESC, id DESC
+     LIMIT 1`
+  )
+    .bind(user.id, email)
+    .first<{ id: number; code_hash: string; attempts: number; expires_at: number }>();
+
+  if (!row || row.expires_at <= now) {
+    return errorResponse("Verification code is invalid or expired. Request a new code.", 400);
+  }
+  if (row.attempts >= VERIFICATION_CODE_MAX_ATTEMPTS) {
+    return errorResponse("Too many incorrect attempts. Please request a new code.", 429);
+  }
+
+  const candidateHash = await hashVerificationCode(code, user.id, "email_verify", email);
+  const candidateBytes = fromHex(candidateHash);
+  const storedBytes = fromHex(row.code_hash);
+  const matches = Boolean(candidateBytes && storedBytes && timingSafeEqual(candidateBytes, storedBytes));
+
+  if (!matches) {
+    const nextAttempts = row.attempts + 1;
+    if (nextAttempts >= VERIFICATION_CODE_MAX_ATTEMPTS) {
+      await env.DB.prepare(
+        "UPDATE verification_codes SET attempts = ?, used_at = ? WHERE id = ?"
+      )
+        .bind(nextAttempts, now, row.id)
+        .run();
+      return errorResponse("Too many incorrect attempts. Please request a new code.", 429);
+    }
+    await env.DB.prepare("UPDATE verification_codes SET attempts = ? WHERE id = ?")
+      .bind(nextAttempts, row.id)
+      .run();
+    return errorResponse("Incorrect code. Please double-check and try again.", 400);
+  }
+
+  try {
+    await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE verification_codes SET used_at = ? WHERE user_id = ? AND purpose = 'email_verify' AND used_at IS NULL"
+      ).bind(now, user.id),
+      env.DB.prepare(
+        "UPDATE users SET email = ?, email_verified = 1 WHERE id = ?"
+      ).bind(email, user.id),
+    ]);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (msg.includes("UNIQUE")) {
+      return errorResponse("That email is already linked to another account.", 409);
+    }
+    return errorResponse("Could not save verified email.", 500);
+  }
+
+  const updated = await env.DB.prepare(
+    `SELECT id, username, password_hash, email, email_verified, role, is_banned, banned_at, created_at
+     FROM users WHERE id = ?`
+  )
+    .bind(user.id)
+    .first<UserRow>();
+
+  return jsonResponse({
+    ok: true,
+    user: updated ? toSelfUser(updated) : { ...toSelfUser(user), email, email_verified: true },
+    message: "Recovery email verified and saved.",
+  });
+}
+
+async function handleRemoveEmail(request: Request, env: Env): Promise<Response> {
+  const user = await getAuthenticatedUser(request, env);
+  if (!user) return errorResponse("Authentication required.", 401);
+
+  await env.DB.batch([
+    env.DB.prepare("UPDATE users SET email = NULL, email_verified = 0 WHERE id = ?").bind(user.id),
+    env.DB.prepare("DELETE FROM verification_codes WHERE user_id = ?").bind(user.id),
+  ]);
+
+  const updated = await env.DB.prepare(
+    `SELECT id, username, password_hash, email, email_verified, role, is_banned, banned_at, created_at
+     FROM users WHERE id = ?`
+  )
+    .bind(user.id)
+    .first<UserRow>();
+
+  return jsonResponse({
+    ok: true,
+    user: updated ? toSelfUser(updated) : { ...toSelfUser(user), email: null, email_verified: false },
+    message: "Recovery email removed.",
+  });
+}
+
+async function handleForgotPassword(request: Request, env: Env): Promise<Response> {
+  const body = await readJsonBody<{ email?: unknown }>(request);
+  if (!body) return errorResponse("Invalid JSON body.", 400);
+
+  const email = normalizeEmail(body.email);
+  if (!email) {
+    return errorResponse("Please enter a valid email address.", 400);
+  }
+
+  if (!isEmailDeliveryConfigured(env)) {
+    return jsonResponse(
+      {
+        error:
+          "Email sending is not configured yet. Connect a domain to Cloudflare Email Service (send_email binding + EMAIL_FROM) or configure RESEND_API_KEY + EMAIL_FROM.",
+        email_configured: false,
+      },
+      503
+    );
+  }
+
+  const genericOk = () =>
+    jsonResponse({
+      ok: true,
+      expires_in: VERIFICATION_CODE_TTL_SECONDS,
+      message: "If an account is linked to that email, we sent your username and a 4-character reset code.",
+    });
+
+  const user = await env.DB.prepare(
+    `SELECT id, username, email, email_verified, is_banned
+     FROM users
+     WHERE email = ?
+     LIMIT 1`
+  )
+    .bind(email)
+    .first<{ id: number; username: string; email: string; email_verified: number; is_banned: number }>();
+
+  if (!user || user.is_banned === 1) {
+    return genericOk();
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const recent = await env.DB.prepare(
+    `SELECT created_at FROM verification_codes
+     WHERE user_id = ? AND purpose = 'password_reset'
+     ORDER BY created_at DESC LIMIT 1`
+  )
+    .bind(user.id)
+    .first<{ created_at: number }>();
+  if (recent && now - recent.created_at < VERIFICATION_CODE_RESEND_COOLDOWN_SECONDS) {
+    const wait = VERIFICATION_CODE_RESEND_COOLDOWN_SECONDS - (now - recent.created_at);
+    return errorResponse(`Please wait ${wait}s before requesting another reset code.`, 429);
+  }
+
+  const code = generateVerificationCode();
+  const codeHash = await hashVerificationCode(code, user.id, "password_reset", email);
+  const expiresAt = now + VERIFICATION_CODE_TTL_SECONDS;
+
+  await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE verification_codes SET used_at = ? WHERE user_id = ? AND purpose = 'password_reset' AND used_at IS NULL"
+    ).bind(now, user.id),
+    env.DB.prepare(
+      `INSERT INTO verification_codes (user_id, purpose, target_email, code_hash, expires_at)
+       VALUES (?, 'password_reset', ?, ?, ?)`
+    ).bind(user.id, email, codeHash, expiresAt),
+  ]);
+
+  const appName = (env.APP_NAME || "Static Build Hub").trim();
+  const sent = await sendTransactionalEmail(env, {
+    to: email,
+    subject: `${appName} — Account recovery code`,
+    text: `Hi @${user.username},\n\nYour username is: ${user.username}\n\nYour 4-character password reset code is:\n\n${code}\n\nThis code expires in 15 minutes. If you didn't request a reset, you can safely ignore this email.`,
+    html: `
+      <div style="font-family:Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;background:#0e171e;color:#eaf2f7;border-radius:12px;">
+        <h2 style="margin:0 0 12px;color:#61fda9;">${escapeHtml(appName)}</h2>
+        <p style="margin:0 0 12px;">We received a recovery request for your account.</p>
+        <p style="margin:0 0 16px;">Your username is: <strong style="color:#fff;">@${escapeHtml(user.username)}</strong></p>
+        <p style="margin:0 0 10px;">Your 4-character password reset code:</p>
+        <div style="font-size:28px;font-weight:800;letter-spacing:0.3em;text-align:center;padding:14px;background:#16222d;border:1px solid #36d794;border-radius:8px;color:#fff;margin-bottom:16px;">${escapeHtml(code)}</div>
+        <p style="margin:0;font-size:13px;color:#8fa5b5;">This code expires in 15 minutes. If you didn't request this, you can safely ignore this email.</p>
+      </div>
+    `,
+  });
+
+  if (!sent.ok) {
+    return jsonResponse(
+      { error: sent.error, email_configured: !sent.notConfigured },
+      sent.notConfigured ? 503 : 502
+    );
+  }
+
+  return genericOk();
+}
+
+async function handleResetPassword(request: Request, env: Env): Promise<Response> {
+  const body = await readJsonBody<{ email?: unknown; code?: unknown; new_password?: unknown; password?: unknown }>(request);
+  if (!body) return errorResponse("Invalid JSON body.", 400);
+
+  const email = normalizeEmail(body.email);
+  const code = normalizeVerificationCode(body.code);
+  const newPassword = String(body.new_password ?? body.password ?? "");
+
+  if (!email) return errorResponse("Please enter a valid email address.", 400);
+  if (!code) return errorResponse("Enter the 4-character reset code.", 400);
+  if (newPassword.length < 8 || newPassword.length > 128) {
+    return errorResponse("New password must be 8-128 characters.", 400);
+  }
+
+  const user = await env.DB.prepare(
+    "SELECT id, username, is_banned FROM users WHERE email = ? LIMIT 1"
+  )
+    .bind(email)
+    .first<{ id: number; username: string; is_banned: number }>();
+
+  if (!user || user.is_banned === 1) {
+    return errorResponse("Invalid or expired reset code.", 400);
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  const row = await env.DB.prepare(
+    `SELECT id, code_hash, attempts, expires_at
+     FROM verification_codes
+     WHERE user_id = ? AND purpose = 'password_reset' AND target_email = ? AND used_at IS NULL
+     ORDER BY created_at DESC, id DESC
+     LIMIT 1`
+  )
+    .bind(user.id, email)
+    .first<{ id: number; code_hash: string; attempts: number; expires_at: number }>();
+
+  if (!row || row.expires_at <= now) {
+    return errorResponse("Reset code is invalid or expired. Request a new code.", 400);
+  }
+  if (row.attempts >= VERIFICATION_CODE_MAX_ATTEMPTS) {
+    return errorResponse("Too many incorrect attempts. Please request a new reset code.", 429);
+  }
+
+  const candidateHash = await hashVerificationCode(code, user.id, "password_reset", email);
+  const candidateBytes = fromHex(candidateHash);
+  const storedBytes = fromHex(row.code_hash);
+  const matches = Boolean(candidateBytes && storedBytes && timingSafeEqual(candidateBytes, storedBytes));
+
+  if (!matches) {
+    const nextAttempts = row.attempts + 1;
+    if (nextAttempts >= VERIFICATION_CODE_MAX_ATTEMPTS) {
+      await env.DB.prepare(
+        "UPDATE verification_codes SET attempts = ?, used_at = ? WHERE id = ?"
+      )
+        .bind(nextAttempts, now, row.id)
+        .run();
+      return errorResponse("Too many incorrect attempts. Please request a new reset code.", 429);
+    }
+    await env.DB.prepare("UPDATE verification_codes SET attempts = ? WHERE id = ?")
+      .bind(nextAttempts, row.id)
+      .run();
+    return errorResponse("Incorrect reset code. Please double-check and try again.", 400);
+  }
+
+  const newHash = await hashPassword(newPassword);
+  await env.DB.batch([
+    env.DB.prepare("UPDATE users SET password_hash = ?, email_verified = 1 WHERE id = ?").bind(newHash, user.id),
+    env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(user.id),
+    env.DB.prepare(
+      "UPDATE verification_codes SET used_at = ? WHERE user_id = ? AND purpose = 'password_reset' AND used_at IS NULL"
+    ).bind(now, user.id),
+  ]);
+
+  return jsonResponse({
+    ok: true,
+    username: user.username,
+    message: `Password reset for @${user.username}. You can now sign in with your new password.`,
+  });
+}
+
+// --- Public User Profile Handler ---
+
+async function handleGetUserProfile(request: Request, env: Env, rawUsername: string): Promise<Response> {
+  let username = rawUsername;
+  try {
+    username = decodeURIComponent(rawUsername);
+  } catch {
+    // keep raw
+  }
+  username = username.trim().replace(/^@/, "");
+  if (!username || username.length > 64) {
+    return errorResponse("Invalid username.", 400);
+  }
+
+  const user = await env.DB.prepare(
+    `SELECT id, username, role, is_banned, created_at
+     FROM users
+     WHERE username = ? COLLATE NOCASE
+     LIMIT 1`
+  )
+    .bind(username)
+    .first<PublicUser>();
+
+  if (!user) {
+    return errorResponse("User not found.", 404);
+  }
+
+  const currentUser = await getAuthenticatedUser(request, env);
+  const isSelf = currentUser !== null && currentUser.id === user.id;
+  const statusCondition = isSelf ? "status != 'removed'" : "status = 'active'";
+
+  const statsRow = await env.DB.prepare(
+    `SELECT COUNT(*) AS post_count, COALESCE(SUM(like_count), 0) AS total_likes
+     FROM posts
+     WHERE user_id = ? AND ${statusCondition}`
+  )
+    .bind(user.id)
+    .first<{ post_count: number; total_likes: number }>();
+
+  return jsonResponse({
+    user: {
+      id: user.id,
+      username: user.username,
+      role: user.role,
+      is_banned: user.is_banned,
+      created_at: user.created_at,
+    },
+    stats: {
+      post_count: Number(statsRow?.post_count ?? 0),
+      total_likes: Number(statsRow?.total_likes ?? 0),
+    },
+    is_self: isSelf,
+  });
 }
 
 // --- Posts Handlers ---
@@ -1049,6 +1646,13 @@ async function handleListPosts(request: Request, env: Env, url: URL): Promise<Re
     }
     filterUserId = parsedUserId;
   }
+
+  const posterParamRaw = (url.searchParams.get("poster") || "").trim().replace(/^@/, "");
+  const filterPoster = posterParamRaw ? posterParamRaw.slice(0, 64) : "";
+
+  const searchParamRaw = (url.searchParams.get("q") || "").trim();
+  const filterSearch = searchParamRaw ? searchParamRaw.slice(0, 120) : "";
+  const filterSearchNoAt = filterSearch.replace(/^@/, "");
 
   // Enforce exactly 20 builds per page on the main feed
   const isMainFeed = filterUserId === null;
@@ -1080,23 +1684,39 @@ async function handleListPosts(request: Request, env: Env, url: URL): Promise<Re
   const currentUser = await getAuthenticatedUser(request, env);
   const viewerId = currentUser ? currentUser.id : -1;
   const isViewingOwnPosts = filterUserId !== null && currentUser !== null && filterUserId === currentUser.id;
-  const statusCondition = isViewingOwnPosts ? "status != 'removed'" : "status = 'active'";
   const qualifiedStatusCondition = isViewingOwnPosts ? "p.status != 'removed'" : "p.status = 'active'";
 
-  if (sortParam === "random") {
-    const boundsStmt = filterUserId !== null
-      ? env.DB.prepare(
-          `SELECT COUNT(*) AS total, MIN(id) AS min_id, MAX(id) AS max_id
-           FROM posts
-           WHERE ${statusCondition} AND user_id = ?`
-        ).bind(filterUserId)
-      : env.DB.prepare(
-          `SELECT COUNT(*) AS total, MIN(id) AS min_id, MAX(id) AS max_id
-           FROM posts
-           WHERE ${statusCondition}`
-        );
+  const whereParts: string[] = [qualifiedStatusCondition];
+  const whereBinds: Array<string | number> = [];
 
-    const bounds = await boundsStmt.first<{ total: number; min_id: number | null; max_id: number | null }>();
+  if (filterUserId !== null) {
+    whereParts.push("p.user_id = ?");
+    whereBinds.push(filterUserId);
+  }
+  if (filterPoster) {
+    whereParts.push("u.username = ? COLLATE NOCASE");
+    whereBinds.push(filterPoster);
+  }
+  if (filterSearch) {
+    const likePattern = `%${filterSearch}%`;
+    const posterPattern = `%${filterSearchNoAt || filterSearch}%`;
+    whereParts.push(
+      "(p.title LIKE ? COLLATE NOCASE OR p.author_name LIKE ? COLLATE NOCASE OR u.username LIKE ? COLLATE NOCASE OR p.url LIKE ? COLLATE NOCASE OR p.notes LIKE ? COLLATE NOCASE OR p.tags LIKE ? COLLATE NOCASE)"
+    );
+    whereBinds.push(likePattern, likePattern, posterPattern, likePattern, likePattern, likePattern);
+  }
+
+  const whereClause = whereParts.join(" AND ");
+
+  if (sortParam === "random") {
+    const bounds = await env.DB.prepare(
+      `SELECT COUNT(*) AS total, MIN(p.id) AS min_id, MAX(p.id) AS max_id
+       FROM posts p
+       JOIN users u ON u.id = p.user_id
+       WHERE ${whereClause}`
+    )
+      .bind(...whereBinds)
+      .first<{ total: number; min_id: number | null; max_id: number | null }>();
     const total = bounds?.total ?? 0;
 
     if (!bounds || total === 0 || bounds.min_id === null || bounds.max_id === null) {
@@ -1113,34 +1733,31 @@ async function handleListPosts(request: Request, env: Env, url: URL): Promise<Re
     }
 
     const pivot = randomIntInclusive(bounds.min_id, bounds.max_id);
-    const userFilterClause = filterUserId !== null ? "AND p.user_id = ?" : "";
-    const firstBind = filterUserId !== null ? [viewerId, filterUserId, pivot, limit] : [viewerId, pivot, limit];
     const firstBatch = await env.DB.prepare(
       `SELECT p.*, u.username,
               EXISTS(SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = ?) AS liked_by_me
        FROM posts p
        JOIN users u ON u.id = p.user_id
-       WHERE ${qualifiedStatusCondition} ${userFilterClause} AND p.id >= ?
+       WHERE ${whereClause} AND p.id >= ?
        ORDER BY p.id ASC
        LIMIT ?`
     )
-      .bind(...firstBind)
+      .bind(viewerId, ...whereBinds, pivot, limit)
       .all<PostRow>();
 
     let rows = firstBatch.results ?? [];
     if (rows.length < limit) {
       const remaining = limit - rows.length;
-      const wrapBind = filterUserId !== null ? [viewerId, filterUserId, pivot, remaining] : [viewerId, pivot, remaining];
       const wrapBatch = await env.DB.prepare(
         `SELECT p.*, u.username,
                 EXISTS(SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = ?) AS liked_by_me
          FROM posts p
          JOIN users u ON u.id = p.user_id
-         WHERE ${qualifiedStatusCondition} ${userFilterClause} AND p.id < ?
+         WHERE ${whereClause} AND p.id < ?
          ORDER BY p.id ASC
          LIMIT ?`
       )
-        .bind(...wrapBind)
+        .bind(viewerId, ...whereBinds, pivot, remaining)
         .all<PostRow>();
       rows = rows.concat(wrapBatch.results ?? []);
     }
@@ -1163,28 +1780,29 @@ async function handleListPosts(request: Request, env: Env, url: URL): Promise<Re
       ? "p.like_count DESC, p.created_at DESC"
       : "p.created_at DESC, p.id DESC";
 
-  const userFilterClause = filterUserId !== null ? "AND p.user_id = ?" : "";
-  const countStmt = filterUserId !== null
-    ? env.DB.prepare(`SELECT COUNT(*) AS total FROM posts WHERE ${statusCondition} AND user_id = ?`).bind(filterUserId)
-    : env.DB.prepare(`SELECT COUNT(*) AS total FROM posts WHERE ${statusCondition}`);
-  const countRow = await countStmt.first<{ total: number }>();
+  const countRow = await env.DB.prepare(
+    `SELECT COUNT(*) AS total
+     FROM posts p
+     JOIN users u ON u.id = p.user_id
+     WHERE ${whereClause}`
+  )
+    .bind(...whereBinds)
+    .first<{ total: number }>();
   const total = countRow?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / limit));
   const safeOffset = Math.min(offset, Math.max(0, (totalPages - 1) * limit));
   const safePage = Math.floor(safeOffset / limit) + 1;
-
-  const listBind = filterUserId !== null ? [viewerId, filterUserId, limit, safeOffset] : [viewerId, limit, safeOffset];
 
   const result = await env.DB.prepare(
     `SELECT p.*, u.username,
             EXISTS(SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = ?) AS liked_by_me
      FROM posts p
      JOIN users u ON u.id = p.user_id
-     WHERE ${qualifiedStatusCondition} ${userFilterClause}
+     WHERE ${whereClause}
      ORDER BY ${orderBy}
      LIMIT ? OFFSET ?`
   )
-    .bind(...listBind)
+    .bind(viewerId, ...whereBinds, limit, safeOffset)
     .all<PostRow>();
 
   return jsonResponse({
@@ -2138,6 +2756,27 @@ export default {
       }
       if (path === "/api/auth/me" && method === "GET") {
         return await handleMe(request, env);
+      }
+      if (path === "/api/auth/email/request-code" && method === "POST") {
+        return await handleRequestEmailCode(request, env);
+      }
+      if (path === "/api/auth/email/verify" && method === "POST") {
+        return await handleVerifyEmailCode(request, env);
+      }
+      if ((path === "/api/auth/email" && method === "DELETE") || (path === "/api/auth/email/remove" && method === "POST")) {
+        return await handleRemoveEmail(request, env);
+      }
+      if (path === "/api/auth/forgot" && method === "POST") {
+        return await handleForgotPassword(request, env);
+      }
+      if (path === "/api/auth/reset" && method === "POST") {
+        return await handleResetPassword(request, env);
+      }
+
+      // Public user profile route
+      const userProfileMatch = path.match(/^\/api\/users\/([^/]+)$/);
+      if (userProfileMatch && method === "GET") {
+        return await handleGetUserProfile(request, env, userProfileMatch[1]);
       }
 
       // Cache-first metadata scrape route

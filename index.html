@@ -125,7 +125,7 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
              stroke-linecap="round" stroke-linejoin="round">
           <circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>
         </svg>
-        <input id="searchInput" class="search-input" type="search" placeholder="Search builds, authors or tags…"
+        <input id="searchInput" class="search-input" type="search" placeholder="Search builds, posters, authors or tags…"
                autocomplete="off" spellcheck="false" aria-label="Search builds">
       </div>
       <nav class="feed-tabs" aria-label="Build feeds">
@@ -161,7 +161,7 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
       </div>
     </div>
 
-    <section id="profileView" class="profile-view" aria-label="Your profile" hidden>
+    <section id="profileView" class="profile-view" aria-label="User profile" hidden>
       <div class="profile-card">
         <div class="profile-identity">
           <div id="profileAvatar" class="profile-avatar" aria-hidden="true">?</div>
@@ -174,17 +174,46 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
               <span><strong id="profilePostCount">0</strong> builds posted</span>
               <span aria-hidden="true">·</span>
               <span><strong id="profileLikeCount">0</strong> total likes</span>
+              <span id="profileJoinedWrap" hidden>
+                <span aria-hidden="true">·</span>
+                <span id="profileJoinedText">Joined</span>
+              </span>
             </p>
           </div>
         </div>
         <div class="profile-actions">
           <button id="profileBackBtn" type="button" class="btn-outline">Back to Feed</button>
+          <button id="profileSearchBtn" type="button" class="btn-secondary" hidden>Search Builds</button>
           <button id="profileAddBtn" type="button" class="btn-primary">Add Build</button>
           <button id="profileAdminBtn" type="button" class="btn-admin" hidden>Admin Panel</button>
           <button id="profileLogoutBtn" type="button" class="btn-danger">Sign Out</button>
         </div>
       </div>
-      <div id="profileBuildsGrid" class="main-container" aria-label="Your posted builds" aria-live="polite"></div>
+
+      <div id="profileEmailCard" class="profile-email-card" hidden>
+        <div class="profile-email-head">
+          <div>
+            <h3 class="profile-email-title">Recovery Email</h3>
+            <p id="profileEmailStatusText" class="profile-email-sub">Optional — lets you recover your username or reset your password with a 4-character code.</p>
+          </div>
+          <span id="profileEmailBadge" class="email-badge" hidden>Verified</span>
+        </div>
+        <div id="profileEmailCurrentRow" class="profile-email-current" hidden>
+          <span id="profileEmailCurrentVal" class="profile-email-value"></span>
+          <button id="profileEmailRemoveBtn" type="button" class="btn-danger btn-compact">Remove Email</button>
+        </div>
+        <form id="profileEmailForm" class="profile-email-form">
+          <input id="profileEmailInput" class="text-input" type="email" maxlength="254" autocomplete="email" placeholder="Add or update recovery email…">
+          <button id="profileEmailSendBtn" type="submit" class="btn-secondary btn-compact">Send Code</button>
+        </form>
+        <form id="profileEmailVerifyForm" class="profile-email-form" hidden>
+          <input id="profileEmailCodeInput" class="text-input code-input" type="text" maxlength="4" autocapitalize="characters" autocomplete="one-time-code" placeholder="ABCD">
+          <button id="profileEmailVerifyBtn" type="submit" class="btn-primary btn-compact">Verify &amp; Save</button>
+        </form>
+        <div id="profileEmailMsg" class="status-msg" role="status" aria-live="polite"></div>
+      </div>
+
+      <div id="profileBuildsGrid" class="main-container" aria-label="Posted builds" aria-live="polite"></div>
     </section>
 
     <section id="buildsGrid" class="main-container" aria-label="Community builds" aria-live="polite"></section>
@@ -393,18 +422,50 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
         </div>
 
         <div id="authLoggedOutView">
-          <div class="auth-tabs" role="tablist">
+          <div id="authTabs" class="auth-tabs" role="tablist">
             <button id="authTabLogin" type="button" class="auth-tab active" role="tab" aria-selected="true">Sign In</button>
             <button id="authTabRegister" type="button" class="auth-tab" role="tab" aria-selected="false">Register</button>
           </div>
           <form id="authForm">
             <label class="field-label" for="authUsername">Username</label>
             <input id="authUsername" class="text-input" type="text" maxlength="32" autocomplete="username" placeholder="Enter username" required>
+            <div id="authEmailWrap" hidden>
+              <label class="field-label" for="authEmail">Recovery Email <span class="optional-note">(optional)</span></label>
+              <input id="authEmail" class="text-input" type="email" maxlength="254" autocomplete="email" placeholder="you@example.com">
+              <p class="picker-hint" style="margin:4px 0 0">Used only if you forget your username or password.</p>
+            </div>
             <label class="field-label" for="authPassword">Password</label>
             <input id="authPassword" class="text-input" type="password" maxlength="128" autocomplete="current-password" placeholder="Enter password" required>
+            <div id="authForgotLinkWrap" class="auth-forgot-row">
+              <button id="authForgotBtn" type="button" class="auth-link-btn">Forgot username or password?</button>
+            </div>
             <div id="authStatus" class="status-msg" role="status" aria-live="polite"></div>
             <div class="io-actions">
               <button id="authSubmitBtn" type="submit" class="btn-primary">Sign In</button>
+            </div>
+          </form>
+
+          <form id="authResetRequestForm" hidden>
+            <p class="picker-hint" style="margin:0 0 10px">Enter your recovery email and we will send your username and a 4-character reset code.</p>
+            <label class="field-label" for="resetEmailInput">Recovery Email</label>
+            <input id="resetEmailInput" class="text-input" type="email" maxlength="254" autocomplete="email" placeholder="you@example.com" required>
+            <div id="resetRequestStatus" class="status-msg" role="status" aria-live="polite"></div>
+            <div class="io-actions">
+              <button id="resetRequestBackBtn" type="button" class="btn-outline">Back</button>
+              <button id="resetRequestSubmitBtn" type="submit" class="btn-primary">Send Code</button>
+            </div>
+          </form>
+
+          <form id="authResetConfirmForm" hidden>
+            <p class="picker-hint" style="margin:0 0 10px">Enter the 4-character code sent to your email and choose a new password.</p>
+            <label class="field-label" for="resetCodeInput">4-Character Code</label>
+            <input id="resetCodeInput" class="text-input code-input" type="text" maxlength="4" autocapitalize="characters" autocomplete="one-time-code" placeholder="ABCD" required>
+            <label class="field-label" for="resetNewPasswordInput">New Password</label>
+            <input id="resetNewPasswordInput" class="text-input" type="password" maxlength="128" autocomplete="new-password" placeholder="At least 8 characters" required>
+            <div id="resetConfirmStatus" class="status-msg" role="status" aria-live="polite"></div>
+            <div class="io-actions">
+              <button id="resetConfirmBackBtn" type="button" class="btn-outline">Back</button>
+              <button id="resetConfirmSubmitBtn" type="submit" class="btn-primary">Reset Password</button>
             </div>
           </form>
         </div>
@@ -414,6 +475,7 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
             <div>
               <p class="account-summary-name" id="accountSummaryName"></p>
               <p class="account-summary-role" id="accountSummaryRole"></p>
+              <p class="account-summary-email" id="accountSummaryEmail"></p>
             </div>
           </div>
           <div class="io-actions">

@@ -174,10 +174,26 @@
     const profileRoleBadge = document.getElementById("profileRoleBadge");
     const profilePostCount = document.getElementById("profilePostCount");
     const profileLikeCount = document.getElementById("profileLikeCount");
+    const profileJoinedWrap = document.getElementById("profileJoinedWrap");
+    const profileJoinedText = document.getElementById("profileJoinedText");
     const profileBackBtn = document.getElementById("profileBackBtn");
+    const profileSearchBtn = document.getElementById("profileSearchBtn");
     const profileAddBtn = document.getElementById("profileAddBtn");
     const profileAdminBtn = document.getElementById("profileAdminBtn");
     const profileLogoutBtn = document.getElementById("profileLogoutBtn");
+    const profileEmailCard = document.getElementById("profileEmailCard");
+    const profileEmailStatusText = document.getElementById("profileEmailStatusText");
+    const profileEmailBadge = document.getElementById("profileEmailBadge");
+    const profileEmailCurrentRow = document.getElementById("profileEmailCurrentRow");
+    const profileEmailCurrentVal = document.getElementById("profileEmailCurrentVal");
+    const profileEmailRemoveBtn = document.getElementById("profileEmailRemoveBtn");
+    const profileEmailForm = document.getElementById("profileEmailForm");
+    const profileEmailInput = document.getElementById("profileEmailInput");
+    const profileEmailSendBtn = document.getElementById("profileEmailSendBtn");
+    const profileEmailVerifyForm = document.getElementById("profileEmailVerifyForm");
+    const profileEmailCodeInput = document.getElementById("profileEmailCodeInput");
+    const profileEmailVerifyBtn = document.getElementById("profileEmailVerifyBtn");
+    const profileEmailMsg = document.getElementById("profileEmailMsg");
     const profileBuildsGrid = document.getElementById("profileBuildsGrid");
     const favCount      = document.getElementById("favCount");
     const searchInput   = document.getElementById("searchInput");
@@ -262,15 +278,32 @@
     const authModalSub       = document.getElementById("authModalSub");
     const authLoggedOutView  = document.getElementById("authLoggedOutView");
     const authLoggedInView   = document.getElementById("authLoggedInView");
+    const authTabs           = document.getElementById("authTabs");
     const authTabLogin       = document.getElementById("authTabLogin");
     const authTabRegister    = document.getElementById("authTabRegister");
     const authForm           = document.getElementById("authForm");
     const authUsername       = document.getElementById("authUsername");
+    const authEmailWrap      = document.getElementById("authEmailWrap");
+    const authEmail          = document.getElementById("authEmail");
     const authPassword       = document.getElementById("authPassword");
+    const authForgotLinkWrap = document.getElementById("authForgotLinkWrap");
+    const authForgotBtn      = document.getElementById("authForgotBtn");
     const authStatus         = document.getElementById("authStatus");
     const authSubmitBtn      = document.getElementById("authSubmitBtn");
+    const authResetRequestForm = document.getElementById("authResetRequestForm");
+    const resetEmailInput    = document.getElementById("resetEmailInput");
+    const resetRequestStatus = document.getElementById("resetRequestStatus");
+    const resetRequestBackBtn = document.getElementById("resetRequestBackBtn");
+    const resetRequestSubmitBtn = document.getElementById("resetRequestSubmitBtn");
+    const authResetConfirmForm = document.getElementById("authResetConfirmForm");
+    const resetCodeInput     = document.getElementById("resetCodeInput");
+    const resetNewPasswordInput = document.getElementById("resetNewPasswordInput");
+    const resetConfirmStatus = document.getElementById("resetConfirmStatus");
+    const resetConfirmBackBtn = document.getElementById("resetConfirmBackBtn");
+    const resetConfirmSubmitBtn = document.getElementById("resetConfirmSubmitBtn");
     const accountSummaryName = document.getElementById("accountSummaryName");
     const accountSummaryRole = document.getElementById("accountSummaryRole");
+    const accountSummaryEmail = document.getElementById("accountSummaryEmail");
     const authProfileBtn     = document.getElementById("authProfileBtn");
     const authAdminBtn       = document.getElementById("authAdminBtn");
     const logoutBtn          = document.getElementById("logoutBtn");
@@ -310,9 +343,16 @@
     let totalBuilds = 0;
     let hasMoreBuilds = false;
     let viewMode = "feed";
+    let activeProfileUser = null;
+    let activeProfileStats = { post_count: 0, total_likes: 0 };
+    let activeProfileIsSelf = false;
     let profileBuilds = [];
     let isLoadingProfile = false;
     let profileLoadError = "";
+    let pendingVerifyEmail = "";
+    let pendingResetEmail = "";
+    let emailConfigured = null;
+    let searchDebounceTimer = null;
     let searchQuery = "";
     let favOnly = false;
     let sortMode = localStorage.getItem(SORT_KEY) || "newest";
@@ -737,11 +777,13 @@
     /* Sort + filter */
     function getVisibleBuilds() {
       const q = searchQuery;
+      const qNoAt = q.replace(/^@/, "");
       let list = builds.filter((b) => {
         if (favOnly && !b.favorite) return false;
         if (!q) return true;
         if (b.title.toLowerCase().includes(q)) return true;
         if (b.author.toLowerCase().includes(q)) return true;
+        if (b.username && b.username.toLowerCase().includes(qNoAt || q)) return true;
         if (b.url.toLowerCase().includes(q)) return true;
         if (b.notes && b.notes.toLowerCase().includes(q)) return true;
         if (Array.isArray(b.tags) && b.tags.some((t) => t.toLowerCase().includes(q))) return true;
@@ -1150,7 +1192,7 @@
       favOnly = false;
       favFilterBtn.classList.remove("active");
       favFilterBtn.setAttribute("aria-pressed", "false");
-      renderBuilds();
+      loadPostsFromApi(1);
     }
 
     function searchByTag(tag) {
@@ -1162,7 +1204,8 @@
       favFilterBtn.classList.remove("active");
       favFilterBtn.setAttribute("aria-pressed", "false");
       closeModal();
-      renderBuilds();
+      if (viewMode === "profile") closeProfileView();
+      loadPostsFromApi(1);
       window.scrollTo({ top: 0, behavior: "auto" });
       showToast(`Showing builds tagged "${tag}".`);
     }
@@ -1202,16 +1245,32 @@
         modalImg.src = FALLBACK_IMAGE;
       };
       modalTitle.textContent = build.title;
-      const authorParts = [];
+      modalAuthor.innerHTML = "";
       const scrapedAuthor = normalizeBuildAuthorName(build.author);
-      if (scrapedAuthor) authorParts.push(`Build by ${scrapedAuthor}`);
-      if (build.username) authorParts.push(`Posted by @${build.username}`);
-      else if (!scrapedAuthor && build.author) authorParts.push(`Posted by @${build.author}`);
-      if (authorParts.length) {
-        modalAuthor.textContent = authorParts.join(" · ");
+      const hasPoster = Boolean(build.username);
+      if (scrapedAuthor || hasPoster || build.author) {
+        if (scrapedAuthor) {
+          modalAuthor.appendChild(document.createTextNode(`Build by ${scrapedAuthor}`));
+        }
+        if (hasPoster) {
+          if (scrapedAuthor) modalAuthor.appendChild(document.createTextNode(" · "));
+          modalAuthor.appendChild(document.createTextNode("Posted by "));
+          const posterBtn = document.createElement("button");
+          posterBtn.type = "button";
+          posterBtn.className = "modal-poster-link";
+          posterBtn.textContent = `@${build.username}`;
+          posterBtn.title = `View @${build.username}'s profile`;
+          posterBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            closeModal();
+            openUserProfile(build.username);
+          });
+          modalAuthor.appendChild(posterBtn);
+        } else if (!scrapedAuthor && build.author) {
+          modalAuthor.appendChild(document.createTextNode(`Posted by @${build.author}`));
+        }
         modalAuthor.hidden = false;
       } else {
-        modalAuthor.textContent = "";
         modalAuthor.hidden = true;
       }
 
@@ -1475,8 +1534,23 @@
       const postedByEl = document.createElement("p");
       postedByEl.className = "card-posted-by";
       const postedByName = build.username || build.author || "community";
-      postedByEl.innerHTML = `Posted by <span>@${esc(postedByName)}</span>`;
-      postedByEl.title = `Posted by @${postedByName}`;
+      if (build.username) {
+        postedByEl.appendChild(document.createTextNode("Posted by "));
+        const posterBtn = document.createElement("button");
+        posterBtn.type = "button";
+        posterBtn.className = "card-posted-by-btn";
+        posterBtn.textContent = `@${build.username}`;
+        posterBtn.title = `View @${build.username}'s profile`;
+        posterBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          openUserProfile(build.username);
+        });
+        postedByEl.appendChild(posterBtn);
+        postedByEl.title = `View @${build.username}'s profile`;
+      } else {
+        postedByEl.innerHTML = `Posted by <span>@${esc(postedByName)}</span>`;
+        postedByEl.title = `Posted by @${postedByName}`;
+      }
 
       const tagsWrap = document.createElement("div");
       tagsWrap.className = "card-tags";
@@ -1751,23 +1825,57 @@
       authStatus.textContent = text;
       authStatus.classList.toggle("error", isError);
     }
+    function setResetRequestStatus(text, isError = false) {
+      if (!resetRequestStatus) return;
+      resetRequestStatus.textContent = text;
+      resetRequestStatus.classList.toggle("error", isError);
+    }
+    function setResetConfirmStatus(text, isError = false) {
+      if (!resetConfirmStatus) return;
+      resetConfirmStatus.textContent = text;
+      resetConfirmStatus.classList.toggle("error", isError);
+    }
+    function setProfileEmailMsg(text, isError = false) {
+      if (!profileEmailMsg) return;
+      profileEmailMsg.textContent = text;
+      profileEmailMsg.classList.toggle("error", isError);
+    }
     function setAuthMode(mode) {
-      authMode = mode === "register" ? "register" : "login";
+      if (mode === "register" || mode === "forgot" || mode === "reset") authMode = mode;
+      else authMode = "login";
       const isReg = authMode === "register";
-      authTabLogin.classList.toggle("active", !isReg);
-      authTabLogin.setAttribute("aria-selected", String(!isReg));
+      const isLogin = authMode === "login";
+      const isForgot = authMode === "forgot";
+      const isReset = authMode === "reset";
+
+      if (authTabs) authTabs.hidden = isForgot || isReset;
+      authTabLogin.classList.toggle("active", isLogin);
+      authTabLogin.setAttribute("aria-selected", String(isLogin));
       authTabRegister.classList.toggle("active", isReg);
       authTabRegister.setAttribute("aria-selected", String(isReg));
+
+      if (authForm) authForm.hidden = isForgot || isReset;
+      if (authEmailWrap) authEmailWrap.hidden = !isReg;
+      if (authForgotLinkWrap) authForgotLinkWrap.hidden = !isLogin;
+      if (authResetRequestForm) authResetRequestForm.hidden = !isForgot;
+      if (authResetConfirmForm) authResetConfirmForm.hidden = !isReset;
+
       authPassword.setAttribute("autocomplete", isReg ? "new-password" : "current-password");
       authSubmitBtn.textContent = isReg ? "Create Account" : "Sign In";
+      if (isForgot) authModalSub.textContent = "Recover your username or password";
+      else if (isReset) authModalSub.textContent = "Enter your 4-character reset code";
+      else authModalSub.textContent = "Sign in or create an account";
+
       setAuthStatus("");
+      setResetRequestStatus("");
+      setResetConfirmStatus("");
     }
     function syncFeedTabs() {
       const tabs = [
         [feedTabNew, viewMode === "feed" && sortMode === "newest"],
         [feedTabPopular, viewMode === "feed" && sortMode === "popular"],
         [feedTabRandom, viewMode === "feed" && sortMode === "random"],
-        [feedTabProfile, viewMode === "profile"],
+        [feedTabProfile, viewMode === "profile" && activeProfileIsSelf],
       ];
       for (const [el, active] of tabs) {
         if (!el) continue;
@@ -1776,39 +1884,118 @@
       }
     }
 
+    function renderProfileEmailCard() {
+      if (!profileEmailCard) return;
+      if (!activeProfileIsSelf || !currentUser) {
+        profileEmailCard.hidden = true;
+        return;
+      }
+      profileEmailCard.hidden = false;
+      const hasEmail = Boolean(currentUser.email);
+      const isVerified = Boolean(currentUser.email && currentUser.email_verified);
+      if (profileEmailBadge) {
+        profileEmailBadge.hidden = !hasEmail;
+        profileEmailBadge.textContent = isVerified ? "Verified" : "Unverified";
+        profileEmailBadge.classList.toggle("unverified", hasEmail && !isVerified);
+      }
+      if (profileEmailCurrentRow) profileEmailCurrentRow.hidden = !hasEmail;
+      if (profileEmailCurrentVal) profileEmailCurrentVal.textContent = currentUser.email || "";
+      if (profileEmailStatusText) {
+        if (emailConfigured === false) {
+          profileEmailStatusText.textContent =
+            "Optional — you can save or remove a recovery email. Note: outbound email sending isn't configured on the server yet.";
+        } else {
+          profileEmailStatusText.textContent =
+            "Optional — lets you recover your username or reset your password with a 4-character code.";
+        }
+      }
+      if (profileEmailVerifyForm) profileEmailVerifyForm.hidden = !pendingVerifyEmail;
+    }
+
     function renderProfile() {
       if (!profileView || !profileBuildsGrid) return;
-      if (!currentUser) {
+      const target = activeProfileUser || (activeProfileIsSelf ? currentUser : null);
+      if (!target) {
+        if (isLoadingProfile) {
+          profileBuildsGrid.innerHTML = "";
+          profileBuildsGrid.appendChild(createEmptyState(
+            `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>`,
+            "Loading profile…",
+            "Fetching user details and posted builds."
+          ));
+          return;
+        }
+        if (profileLoadError) {
+          if (profileAvatar) profileAvatar.textContent = "?";
+          if (profileUsername) profileUsername.textContent = "Profile not found";
+          if (profileRoleBadge) profileRoleBadge.hidden = true;
+          if (profileJoinedWrap) profileJoinedWrap.hidden = true;
+          if (profilePostCount) profilePostCount.textContent = "0";
+          if (profileLikeCount) profileLikeCount.textContent = "0";
+          if (profileSearchBtn) profileSearchBtn.hidden = true;
+          if (profileAddBtn) profileAddBtn.hidden = true;
+          if (profileAdminBtn) profileAdminBtn.hidden = true;
+          if (profileLogoutBtn) profileLogoutBtn.hidden = true;
+          if (profileEmailCard) profileEmailCard.hidden = true;
+          profileBuildsGrid.innerHTML = "";
+          profileBuildsGrid.appendChild(createEmptyState(
+            `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>`,
+            "Profile unavailable",
+            profileLoadError,
+            "Back to Feed",
+            closeProfileView
+          ));
+          return;
+        }
         closeProfileView();
         return;
       }
-      const uname = currentUser.username || "User";
-      const admin = isAdminUser();
+
+      const uname = target.username || "User";
+      const isSelf = Boolean(activeProfileIsSelf && currentUser && Number(target.id) === Number(currentUser.id));
+      const isTargetAdmin = target.role === "admin";
       if (profileAvatar) profileAvatar.textContent = uname.charAt(0).toUpperCase();
       if (profileUsername) profileUsername.textContent = `@${uname}`;
-      if (profileRoleBadge) profileRoleBadge.hidden = !admin;
-      if (profileAdminBtn) profileAdminBtn.hidden = !admin;
+      if (profileRoleBadge) profileRoleBadge.hidden = !isTargetAdmin;
+      if (profileJoinedWrap && profileJoinedText) {
+        const joinedMs = parseTimestampMs(target.created_at);
+        if (!Number.isNaN(joinedMs)) {
+          profileJoinedText.textContent = `Joined ${formatDate(joinedMs)}`;
+          profileJoinedWrap.hidden = false;
+        } else {
+          profileJoinedWrap.hidden = true;
+        }
+      }
 
-      const totalLikes = profileBuilds.reduce((sum, b) => sum + Number(b.likesCount || 0), 0);
-      if (profilePostCount) profilePostCount.textContent = String(profileBuilds.length);
-      if (profileLikeCount) profileLikeCount.textContent = String(totalLikes);
+      if (profileSearchBtn) profileSearchBtn.hidden = false;
+      if (profileAddBtn) profileAddBtn.hidden = !isSelf;
+      if (profileAdminBtn) profileAdminBtn.hidden = !(isSelf && isAdminUser());
+      if (profileLogoutBtn) profileLogoutBtn.hidden = !isSelf;
+
+      const computedLikes = profileBuilds.reduce((sum, b) => sum + Number(b.likesCount || 0), 0);
+      const displayPostCount = profileBuilds.length || Number(activeProfileStats.post_count || 0);
+      const displayLikeCount = profileBuilds.length ? computedLikes : Number(activeProfileStats.total_likes || 0);
+      if (profilePostCount) profilePostCount.textContent = String(displayPostCount);
+      if (profileLikeCount) profileLikeCount.textContent = String(displayLikeCount);
+
+      renderProfileEmailCard();
 
       profileBuildsGrid.innerHTML = "";
       if (isLoadingProfile && !profileBuilds.length) {
         profileBuildsGrid.appendChild(createEmptyState(
           `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>`,
-          "Loading your builds…",
-          "Fetching the links you have posted."
+          isSelf ? "Loading your builds…" : `Loading @${uname}'s builds…`,
+          isSelf ? "Fetching the links you have posted." : "Fetching the links this user has shared."
         ));
         return;
       }
       if (profileLoadError && !profileBuilds.length) {
         profileBuildsGrid.appendChild(createEmptyState(
           `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>`,
-          "Unable to load your profile",
+          "Unable to load profile",
           profileLoadError,
           "Retry",
-          loadProfilePosts
+          () => loadProfileData(uname)
         ));
         return;
       }
@@ -1816,9 +2003,11 @@
         profileBuildsGrid.appendChild(createEmptyState(
           `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>`,
           "No builds posted yet",
-          "Share your first Static Shift Racing build link and it will appear on your profile.",
-          "Add a build",
-          openAddModal
+          isSelf
+            ? "Share your first Static Shift Racing build link and it will appear on your profile."
+            : `@${uname} hasn't shared any builds yet.`,
+          isSelf ? "Add a build" : "Back to Feed",
+          isSelf ? openAddModal : closeProfileView
         ));
         return;
       }
@@ -1827,26 +2016,74 @@
       profileBuildsGrid.appendChild(frag);
     }
 
-    async function loadProfilePosts() {
-      if (!currentUser || currentUser.id == null) return false;
+    async function loadProfileData(username) {
+      const cleanName = String(username || "").trim().replace(/^@/, "");
+      if (!cleanName) return false;
       isLoadingProfile = true;
       profileLoadError = "";
       renderProfile();
       try {
-        const { ok, status, data } = await apiFetch(`/api/posts?user_id=${encodeURIComponent(currentUser.id)}&limit=100`);
-        if (!ok) throw new Error((data && data.error) || `Server error (${status})`);
-        const rows = Array.isArray(data) ? data : (Array.isArray(data.posts) ? data.posts : []);
+        const profileRes = await apiFetch(`/api/users/${encodeURIComponent(cleanName)}`);
+        if (!profileRes.ok || !profileRes.data || !profileRes.data.user) {
+          throw new Error((profileRes.data && profileRes.data.error) || `User @${cleanName} not found.`);
+        }
+        activeProfileUser = profileRes.data.user;
+        activeProfileStats = profileRes.data.stats || { post_count: 0, total_likes: 0 };
+        activeProfileIsSelf = Boolean(profileRes.data.is_self || (currentUser && Number(currentUser.id) === Number(activeProfileUser.id)));
+
+        const postsRes = await apiFetch(`/api/posts?user_id=${encodeURIComponent(activeProfileUser.id)}&limit=100`);
+        if (!postsRes.ok) throw new Error((postsRes.data && postsRes.data.error) || `Server error (${postsRes.status})`);
+        const rows = Array.isArray(postsRes.data) ? postsRes.data : (Array.isArray(postsRes.data.posts) ? postsRes.data.posts : []);
         profileBuilds = rows.map((r, i) => normalizeBuild(r, i)).filter(Boolean);
         isLoadingProfile = false;
         profileLoadError = "";
+        syncFeedTabs();
         renderProfile();
         return true;
       } catch (err) {
         isLoadingProfile = false;
-        profileLoadError = (err && err.message) || "Could not load your builds.";
+        profileLoadError = (err && err.message) || "Could not load this profile.";
+        if (!activeProfileUser) profileBuilds = [];
+        syncFeedTabs();
         renderProfile();
         return false;
       }
+    }
+
+    async function loadProfilePosts() {
+      if (activeProfileUser && activeProfileUser.username) {
+        return loadProfileData(activeProfileUser.username);
+      }
+      if (currentUser && currentUser.username) {
+        return loadProfileData(currentUser.username);
+      }
+      return false;
+    }
+
+    function openUserProfile(username) {
+      const cleanName = String(username || "").trim().replace(/^@/, "");
+      if (!cleanName) return;
+      closeMenu();
+      viewMode = "profile";
+      activeProfileIsSelf = Boolean(currentUser && currentUser.username && currentUser.username.toLowerCase() === cleanName.toLowerCase());
+      activeProfileUser = activeProfileIsSelf ? currentUser : null;
+      activeProfileStats = { post_count: 0, total_likes: 0 };
+      profileBuilds = [];
+      profileLoadError = "";
+      pendingVerifyEmail = "";
+      setProfileEmailMsg("");
+      if (profileEmailVerifyForm) profileEmailVerifyForm.hidden = true;
+      if (profileEmailCodeInput) profileEmailCodeInput.value = "";
+      if (feedToolbar) feedToolbar.hidden = true;
+      if (buildsGrid) buildsGrid.hidden = true;
+      if (feedPagination) feedPagination.hidden = true;
+      if (profileView) profileView.hidden = false;
+      syncFeedTabs();
+      try {
+        history.replaceState(null, "", `#profile/${encodeURIComponent(cleanName)}`);
+      } catch {}
+      window.scrollTo({ top: 0, behavior: "auto" });
+      loadProfileData(cleanName);
     }
 
     function openProfileView() {
@@ -1855,20 +2092,23 @@
         openAuthModal();
         return;
       }
-      viewMode = "profile";
-      if (feedToolbar) feedToolbar.hidden = true;
-      if (buildsGrid) buildsGrid.hidden = true;
-      if (feedPagination) feedPagination.hidden = true;
-      if (profileView) profileView.hidden = false;
-      syncFeedTabs();
-      loadProfilePosts();
+      openUserProfile(currentUser.username);
     }
 
     function closeProfileView() {
       viewMode = "feed";
+      activeProfileUser = null;
+      activeProfileIsSelf = false;
+      profileBuilds = [];
+      profileLoadError = "";
       if (profileView) profileView.hidden = true;
       if (feedToolbar) feedToolbar.hidden = false;
       if (buildsGrid) buildsGrid.hidden = false;
+      if (window.location.hash.startsWith("#profile/")) {
+        try {
+          history.replaceState(null, "", window.location.pathname + window.location.search);
+        } catch {}
+      }
       syncFeedTabs();
       renderBuilds();
     }
@@ -1882,23 +2122,32 @@
       accountBtn.title = signedIn ? `Signed in as ${currentUser.username}${admin ? " (admin)" : ""}` : "Sign In";
       if (menuAdmin) menuAdmin.hidden = !admin;
       if (authAdminBtn) authAdminBtn.hidden = !admin;
-      if (profileAdminBtn) profileAdminBtn.hidden = !admin;
+      if (profileAdminBtn) profileAdminBtn.hidden = !(activeProfileIsSelf && admin);
       authLoggedOutView.hidden = signedIn;
       authLoggedInView.hidden = !signedIn;
       if (signedIn) {
         authModalSub.textContent = "Signed in";
         accountSummaryName.textContent = currentUser.username || "User";
         accountSummaryRole.textContent = admin ? "Role: Admin" : `Role: ${currentUser.role || "user"}`;
-        if (viewMode === "profile") renderProfile();
+        if (accountSummaryEmail) {
+          if (currentUser.email) {
+            accountSummaryEmail.textContent = `Recovery email: ${currentUser.email}${currentUser.email_verified ? " (verified)" : " (unverified)"}`;
+          } else {
+            accountSummaryEmail.textContent = "Recovery email: not set (manage in My Profile)";
+          }
+        }
+        if (viewMode === "profile" && activeProfileIsSelf) renderProfile();
       } else {
-        authModalSub.textContent = "Sign in or create an account";
-        profileBuilds = [];
-        if (viewMode === "profile") closeProfileView();
+        setAuthMode(authMode);
+        if (viewMode === "profile" && activeProfileIsSelf) closeProfileView();
       }
     }
-    function openAuthModal() {
+    function openAuthModal(initialMode) {
       closeMenu();
       setAuthStatus("");
+      setResetRequestStatus("");
+      setResetConfirmStatus("");
+      if (!currentUser && initialMode) setAuthMode(initialMode);
       updateAuthUi();
       openDialog(authModal, currentUser ? authCloseBtn : authUsername);
     }
@@ -1908,6 +2157,9 @@
     async function fetchCurrentUser() {
       try {
         const { ok, data } = await apiFetch("/api/auth/me");
+        if (data && typeof data.email_configured === "boolean") {
+          emailConfigured = data.email_configured;
+        }
         if (ok && data && data.user) {
           currentUser = data.user;
         } else if (ok && data && data.id && data.username) {
@@ -1921,6 +2173,9 @@
       updateAuthUi();
       if (isAdminUser() && (window.location.pathname === "/admin" || window.location.hash === "#admin")) {
         openAdminModal();
+      } else if (window.location.hash.startsWith("#profile/")) {
+        const hashUser = decodeURIComponent(window.location.hash.slice("#profile/".length));
+        if (hashUser) openUserProfile(hashUser);
       }
     }
 
@@ -2386,17 +2641,32 @@
     dialogClosers.set(reportModal, closeReportModal);
     dialogClosers.set(adminModal, closeAdminModal);
 
-    accountBtn.addEventListener("click", openAuthModal);
+    accountBtn.addEventListener("click", () => openAuthModal());
     authCloseBtn.addEventListener("click", closeAuthModal);
     authModal.addEventListener("click", (e) => { if (e.target === authModal) closeAuthModal(); });
     authTabLogin.addEventListener("click", () => setAuthMode("login"));
     authTabRegister.addEventListener("click", () => setAuthMode("register"));
+    if (authForgotBtn) authForgotBtn.addEventListener("click", () => setAuthMode("forgot"));
+    if (resetRequestBackBtn) resetRequestBackBtn.addEventListener("click", () => setAuthMode("login"));
+    if (resetConfirmBackBtn) resetConfirmBackBtn.addEventListener("click", () => setAuthMode("forgot"));
     if (authProfileBtn) authProfileBtn.addEventListener("click", () => { closeAuthModal(); openProfileView(); });
     if (authAdminBtn) authAdminBtn.addEventListener("click", () => { closeAuthModal(); openAdminModal(); });
+
+    const normalizeCodeField = (inputEl) => {
+      if (!inputEl) return;
+      inputEl.addEventListener("input", () => {
+        const cleaned = inputEl.value.toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 4);
+        if (inputEl.value !== cleaned) inputEl.value = cleaned;
+      });
+    };
+    normalizeCodeField(resetCodeInput);
+    normalizeCodeField(profileEmailCodeInput);
+
     authForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const username = authUsername.value.trim();
       const password = authPassword.value;
+      const email = authMode === "register" && authEmail ? authEmail.value.trim() : "";
       if (!username || !password) {
         setAuthStatus("Enter username and password.", true);
         return;
@@ -2405,17 +2675,20 @@
       authSubmitBtn.disabled = true;
       try {
         const endpoint = authMode === "register" ? "/api/auth/register" : "/api/auth/login";
+        const payload = authMode === "register" ? { username, password, ...(email ? { email } : {}) } : { username, password };
         const { ok, status, data } = await apiFetch(endpoint, {
           method: "POST",
-          body: JSON.stringify({ username, password }),
+          body: JSON.stringify(payload),
         });
         if (!ok) {
           throw new Error(data.error || `Authentication failed (${status})`);
         }
+        if (typeof data.email_configured === "boolean") emailConfigured = data.email_configured;
         if (data.token) setAuthToken(data.token);
         currentUser = data.user || { username, role: data.role || "user" };
         updateAuthUi();
         authPassword.value = "";
+        if (authEmail) authEmail.value = "";
         closeAuthModal();
         showToast(`Signed in as ${currentUser.username}.`);
         await loadPostsFromApi();
@@ -2425,10 +2698,196 @@
         authSubmitBtn.disabled = false;
       }
     });
+
+    if (authResetRequestForm) {
+      authResetRequestForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const email = resetEmailInput ? resetEmailInput.value.trim() : "";
+        if (!email) {
+          setResetRequestStatus("Enter your recovery email address.", true);
+          return;
+        }
+        setResetRequestStatus("Sending 4-character reset code…");
+        if (resetRequestSubmitBtn) resetRequestSubmitBtn.disabled = true;
+        try {
+          const { ok, status, data } = await apiFetch("/api/auth/forgot", {
+            method: "POST",
+            body: JSON.stringify({ email }),
+          });
+          if (data && typeof data.email_configured === "boolean") emailConfigured = data.email_configured;
+          if (!ok) {
+            throw new Error(data.error || `Could not send code (${status})`);
+          }
+          pendingResetEmail = email;
+          setAuthMode("reset");
+          if (resetCodeInput) resetCodeInput.value = "";
+          if (resetNewPasswordInput) resetNewPasswordInput.value = "";
+          setResetConfirmStatus(data.message || "Check your email for your username and 4-character code.");
+        } catch (err) {
+          setResetRequestStatus(err.message || "Could not send reset code.", true);
+        } finally {
+          if (resetRequestSubmitBtn) resetRequestSubmitBtn.disabled = false;
+        }
+      });
+    }
+
+    if (authResetConfirmForm) {
+      authResetConfirmForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const email = pendingResetEmail || (resetEmailInput ? resetEmailInput.value.trim() : "");
+        const code = resetCodeInput ? resetCodeInput.value.trim().toUpperCase() : "";
+        const newPassword = resetNewPasswordInput ? resetNewPasswordInput.value : "";
+        if (!email) {
+          setResetConfirmStatus("Go back and enter your recovery email.", true);
+          return;
+        }
+        if (code.length !== 4) {
+          setResetConfirmStatus("Enter the 4-character uppercase code.", true);
+          return;
+        }
+        if (newPassword.length < 8) {
+          setResetConfirmStatus("New password must be at least 8 characters.", true);
+          return;
+        }
+        setResetConfirmStatus("Resetting password…");
+        if (resetConfirmSubmitBtn) resetConfirmSubmitBtn.disabled = true;
+        try {
+          const { ok, status, data } = await apiFetch("/api/auth/reset", {
+            method: "POST",
+            body: JSON.stringify({ email, code, new_password: newPassword }),
+          });
+          if (!ok) {
+            throw new Error(data.error || `Could not reset password (${status})`);
+          }
+          pendingResetEmail = "";
+          if (resetCodeInput) resetCodeInput.value = "";
+          if (resetNewPasswordInput) resetNewPasswordInput.value = "";
+          setAuthMode("login");
+          if (data.username && authUsername) authUsername.value = data.username;
+          setAuthStatus(data.message || "Password reset. You can now sign in.");
+          showToast(data.username ? `Password reset for @${data.username}.` : "Password reset successfully.");
+        } catch (err) {
+          setResetConfirmStatus(err.message || "Could not reset password.", true);
+        } finally {
+          if (resetConfirmSubmitBtn) resetConfirmSubmitBtn.disabled = false;
+        }
+      });
+    }
+
+    if (profileEmailForm) {
+      profileEmailForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const email = profileEmailInput ? profileEmailInput.value.trim() : "";
+        if (!email) {
+          setProfileEmailMsg("Enter an email address first.", true);
+          return;
+        }
+        setProfileEmailMsg("Sending 4-character verification code…");
+        if (profileEmailSendBtn) profileEmailSendBtn.disabled = true;
+        try {
+          const { ok, status, data } = await apiFetch("/api/auth/email/request-code", {
+            method: "POST",
+            body: JSON.stringify({ email }),
+          });
+          if (data && typeof data.email_configured === "boolean") emailConfigured = data.email_configured;
+          if (!ok) {
+            throw new Error(data.error || `Could not send verification code (${status})`);
+          }
+          pendingVerifyEmail = email;
+          if (profileEmailCodeInput) profileEmailCodeInput.value = "";
+          renderProfileEmailCard();
+          setProfileEmailMsg(data.message || `Code sent to ${email}. Enter it below to verify.`);
+        } catch (err) {
+          setProfileEmailMsg(err.message || "Could not send verification code.", true);
+        } finally {
+          if (profileEmailSendBtn) profileEmailSendBtn.disabled = false;
+        }
+      });
+    }
+
+    if (profileEmailVerifyForm) {
+      profileEmailVerifyForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const email = pendingVerifyEmail || (profileEmailInput ? profileEmailInput.value.trim() : "");
+        const code = profileEmailCodeInput ? profileEmailCodeInput.value.trim().toUpperCase() : "";
+        if (!email || code.length !== 4) {
+          setProfileEmailMsg("Enter the 4-character verification code.", true);
+          return;
+        }
+        setProfileEmailMsg("Verifying code…");
+        if (profileEmailVerifyBtn) profileEmailVerifyBtn.disabled = true;
+        try {
+          const { ok, status, data } = await apiFetch("/api/auth/email/verify", {
+            method: "POST",
+            body: JSON.stringify({ email, code }),
+          });
+          if (!ok) {
+            throw new Error(data.error || `Verification failed (${status})`);
+          }
+          if (data.user) currentUser = data.user;
+          pendingVerifyEmail = "";
+          if (profileEmailInput) profileEmailInput.value = "";
+          if (profileEmailCodeInput) profileEmailCodeInput.value = "";
+          updateAuthUi();
+          renderProfileEmailCard();
+          setProfileEmailMsg(data.message || "Recovery email verified and saved.");
+          showToast("Recovery email verified.");
+        } catch (err) {
+          setProfileEmailMsg(err.message || "Could not verify code.", true);
+        } finally {
+          if (profileEmailVerifyBtn) profileEmailVerifyBtn.disabled = false;
+        }
+      });
+    }
+
+    if (profileEmailRemoveBtn) {
+      profileEmailRemoveBtn.addEventListener("click", async () => {
+        if (!currentUser || !currentUser.email) return;
+        profileEmailRemoveBtn.disabled = true;
+        setProfileEmailMsg("Removing recovery email…");
+        try {
+          const { ok, status, data } = await apiFetch("/api/auth/email", { method: "DELETE" });
+          if (!ok) {
+            throw new Error(data.error || `Could not remove email (${status})`);
+          }
+          if (data.user) currentUser = data.user;
+          pendingVerifyEmail = "";
+          if (profileEmailCodeInput) profileEmailCodeInput.value = "";
+          updateAuthUi();
+          renderProfileEmailCard();
+          setProfileEmailMsg("Recovery email removed.");
+          showToast("Recovery email removed.");
+        } catch (err) {
+          setProfileEmailMsg(err.message || "Could not remove email.", true);
+        } finally {
+          profileEmailRemoveBtn.disabled = false;
+        }
+      });
+    }
+
+    if (profileSearchBtn) {
+      profileSearchBtn.addEventListener("click", () => {
+        const target = activeProfileUser || (activeProfileIsSelf ? currentUser : null);
+        if (!target || !target.username) return;
+        const uname = target.username;
+        searchQuery = `@${uname}`.toLowerCase();
+        if (searchInput) searchInput.value = `@${uname}`;
+        activeTagFilter = "";
+        renderTagFilterBar();
+        favOnly = false;
+        favFilterBtn.classList.remove("active");
+        favFilterBtn.setAttribute("aria-pressed", "false");
+        closeProfileView();
+        loadPostsFromApi(1);
+        window.scrollTo({ top: 0, behavior: "auto" });
+      });
+    }
+
     async function performLogout() {
       try { await apiFetch("/api/auth/logout", { method: "POST" }); } catch {}
       setAuthToken("");
       currentUser = null;
+      pendingVerifyEmail = "";
       updateAuthUi();
       closeAuthModal();
       showToast("Signed out.");
@@ -2545,6 +3004,10 @@
       if (activeTagFilter) { activeTagFilter = ""; renderTagFilterBar(); }
       if (viewMode === "profile") closeProfileView();
       else renderBuilds();
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = setTimeout(() => {
+        if (viewMode === "feed") loadPostsFromApi(1);
+      }, 280);
     });
     if (tagFilterClearBtn) tagFilterClearBtn.addEventListener("click", clearAllFilters);
 

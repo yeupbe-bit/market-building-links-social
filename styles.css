@@ -1428,4 +1428,176 @@
       }
     }
 
+    /* Clickable poster links */
+    .card-posted-by-btn {
+      appearance: none;
+      background: transparent;
+      border: 0;
+      padding: 0;
+      margin: 0;
+      font: inherit;
+      font-size: inherit;
+      color: var(--glow);
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+      border-radius: 4px;
+    }
+    .card-posted-by-btn:hover,
+    .card-posted-by-btn:focus-visible {
+      text-decoration: underline;
+      outline: none;
+    }
+    .modal-poster-link {
+      appearance: none;
+      background: transparent;
+      border: 0;
+      padding: 0;
+      margin: 0;
+      font: inherit;
+      font-size: inherit;
+      color: var(--glow);
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .modal-poster-link:hover,
+    .modal-poster-link:focus-visible {
+      text-decoration: underline;
+      outline: none;
+    }
+
+    /* Recovery email & reset UI */
+    .optional-note {
+      color: var(--muted);
+      font-size: 0.68rem;
+      font-weight: 600;
+      text-transform: none;
+      letter-spacing: 0.02em;
+      margin-left: 4px;
+    }
+    .auth-forgot-row {
+      display: flex;
+      justify-content: flex-end;
+      margin-top: 8px;
+    }
+    .auth-link-btn {
+      appearance: none;
+      background: transparent;
+      border: 0;
+      padding: 2px 0;
+      color: var(--glow);
+      font: inherit;
+      font-size: 0.76rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .auth-link-btn:hover,
+    .auth-link-btn:focus-visible {
+      text-decoration: underline;
+      outline: none;
+    }
+    .account-summary-email {
+      margin: 4px 0 0;
+      font-size: 0.76rem;
+      color: var(--muted);
+      font-style: normal;
+      font-weight: 500;
+      word-break: break-all;
+    }
+    .profile-email-card {
+      background: var(--surface);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      border-radius: var(--radius-card);
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      box-shadow: var(--shadow-card);
+    }
+    .profile-email-card[hidden] { display: none; }
+    .profile-email-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .profile-email-title {
+      margin: 0;
+      font-size: 0.9rem;
+      font-weight: 800;
+      color: #fff;
+      letter-spacing: 0.02em;
+    }
+    .profile-email-sub {
+      margin: 3px 0 0;
+      font-size: 0.78rem;
+      color: var(--muted);
+      font-style: normal;
+      font-weight: 500;
+      line-height: 1.4;
+    }
+    .email-badge {
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 0.68rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      background: rgba(54, 215, 148, 0.16);
+      color: var(--glow);
+      border: 1px solid rgba(97, 253, 169, 0.45);
+      white-space: nowrap;
+    }
+    .email-badge.unverified {
+      background: rgba(255, 196, 86, 0.14);
+      color: #ffd166;
+      border-color: rgba(255, 209, 102, 0.45);
+    }
+    .profile-email-current {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--inset);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    .profile-email-current[hidden] { display: none; }
+    .profile-email-value {
+      font-size: 0.84rem;
+      color: #eaf2f7;
+      font-weight: 600;
+      word-break: break-all;
+    }
+    .profile-email-form {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .profile-email-form[hidden] { display: none; }
+    .profile-email-form .text-input {
+      flex: 1 1 200px;
+      min-width: 0;
+    }
+    .code-input {
+      text-transform: uppercase;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 1.05rem;
+      font-weight: 800;
+      letter-spacing: 0.35em;
+      text-align: center;
+      max-width: 170px;
+    }
+    .btn-compact {
+      padding: 8px 14px;
+      font-size: 0.72rem;
+      white-space: nowrap;
+    }
+
+
 
