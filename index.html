@@ -5,9 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="format-detection" content="telephone=no">
   <meta name="color-scheme" content="dark">
-  <meta name="description" content="Share, discover, and open Static Shift Racing build links with the community.">
+  <meta name="description" content="Share builds and showcase your design prowess">
   <meta name="theme-color" content="#000b10">
-  <title>Static Build Hub</title>
+  <title>Social Build Market</title>
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Social Build Market" />
+  <meta property="og:description" content="Share builds and showcase your design prowess" />
+  <meta property="og:image" content="https://socialbuildmarket.yeupbe.workers.dev/og-image.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Social Build Market" />
+  <meta name="twitter:description" content="Share builds and showcase your design prowess" />
+  <meta name="twitter:image" content="https://socialbuildmarket.yeupbe.workers.dev/og-image.png" />
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:ital,wght@1,500;1,600;1,700;1,800;1,900&display=swap">
 </head>
@@ -29,7 +39,7 @@ body{padding-top:60px!important}
 <div class="ssr-menu ssr-anim">
 <button type="button" class="ssr-btn" aria-label="Site menu" aria-expanded="false"><i></i><i></i></button>
 <div class="ssr-shade"></div>
-<nav class="ssr-nav" aria-label="SSR tools"><a href="https://yeupbe-bit.github.io/home-linker/">Home</a><a href="https://yeupbe-bit.github.io/color-picker-ssr/">Paint Studio</a><a href="/" aria-current="page">Build Hub</a></nav>
+<nav class="ssr-nav" aria-label="SSR tools"><a href="https://yeupbe-bit.github.io/home-linker/">Home</a><a href="https://yeupbe-bit.github.io/color-picker-ssr/">Paint Studio</a><a href="https://yeupbe-bit.github.io/market-building-links/">Build Hub</a><a href="/" aria-current="page">Build Market</a></nav>
 </div>
 <script>
 (function(){
@@ -61,7 +71,7 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
   <main id="main" class="page">
   <header class="top-box">
     <div class="title-inner">
-      <h1>STATIC BUILD HUB</h1>
+      <h1>SOCIAL BUILD MARKET</h1>
     </div>
     <p>ALL OF YOUR CAR NEEDS IN <span class="white">ONE</span> PLACE</p>
 
@@ -141,9 +151,8 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.2" fill="currentColor" stroke="none"/><circle cx="16" cy="8" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="8" cy="16" r="1.2" fill="currentColor" stroke="none"/><circle cx="16" cy="16" r="1.2" fill="currentColor" stroke="none"/></svg>
           <span>Random</span>
         </button>
-        <button id="feedTabProfile" type="button" class="feed-tab" data-feed="profile" aria-pressed="false">
+        <button id="feedTabProfile" type="button" class="feed-tab feed-tab-icon-only" data-feed="profile" aria-pressed="false" aria-label="My Profile" title="My Profile">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="8" r="4"/></svg>
-          <span>My Profile</span>
         </button>
       </nav>
     </div>
