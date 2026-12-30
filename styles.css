@@ -1969,44 +1969,53 @@
       height: 15px;
     }
 
-    /* Prevent SOCIAL BUILD MARKET logo from clipping header actions in portrait mode */
+    /* Compact icon-only account button (no username display in header) */
+    #accountBtn.account-pill {
+      width: 34px;
+      height: 34px;
+      min-width: 34px;
+      padding: 0;
+      gap: 0;
+      border-radius: 50%;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    #accountBtn.account-pill #accountLabel {
+      display: none;
+    }
+    #accountBtn.account-pill svg {
+      width: 16px;
+      height: 16px;
+    }
+
+    /* Prevent SOCIAL BUILD MARKET logo from clipping or wrapping in portrait mode */
     .top-box {
-      flex-wrap: nowrap;
+      flex-wrap: nowrap !important;
       align-items: center;
       gap: 10px;
     }
     .top-box .title-inner {
-      flex: 1 1 auto;
+      flex: 1 1 auto !important;
       min-width: 0;
+      padding: 0 !important;
       overflow: hidden;
     }
     .top-box h1 {
-      font-size: clamp(1.05rem, 4vw, 1.95rem);
+      font-size: clamp(0.92rem, 4.2vw, 1.95rem);
       line-height: 1.15;
       letter-spacing: 0.04em;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      text-align: left;
+    }
+    .header-actions {
+      flex-shrink: 0;
+      width: auto !important;
+      margin-left: auto;
+      gap: 6px;
     }
     @media (max-width: 520px) {
-      .top-box {
-        flex-wrap: wrap;
-        gap: 8px;
-      }
-      .top-box .title-inner {
-        flex: 1 1 100%;
-        padding: 0;
-      }
-      .top-box h1 {
-        font-size: clamp(1.1rem, 5.2vw, 1.45rem);
-        white-space: normal;
-        text-align: left;
-      }
-      .header-actions {
-        margin-left: auto;
-        width: 100%;
-        justify-content: flex-end;
-      }
       .feed-tabs {
         grid-template-columns: repeat(3, minmax(0, 1fr)) 36px !important;
         gap: 3px;
