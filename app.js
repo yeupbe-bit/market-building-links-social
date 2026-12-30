@@ -2218,6 +2218,13 @@
       return false;
     }
 
+    function animateViewEnter(el) {
+      if (!el) return;
+      el.classList.remove("view-enter");
+      void el.offsetWidth;
+      el.classList.add("view-enter");
+    }
+
     function openUserProfile(username) {
       const cleanName = String(username || "").trim().replace(/^@/, "");
       if (!cleanName) return;
@@ -2235,7 +2242,10 @@
       if (feedToolbar) feedToolbar.hidden = true;
       if (buildsGrid) buildsGrid.hidden = true;
       if (feedPagination) feedPagination.hidden = true;
-      if (profileView) profileView.hidden = false;
+      if (profileView) {
+        profileView.hidden = false;
+        animateViewEnter(profileView);
+      }
       syncFeedTabs();
       try {
         history.replaceState(null, "", `#profile/${encodeURIComponent(cleanName)}`);
@@ -2260,8 +2270,14 @@
       profileBuilds = [];
       profileLoadError = "";
       if (profileView) profileView.hidden = true;
-      if (feedToolbar) feedToolbar.hidden = false;
-      if (buildsGrid) buildsGrid.hidden = false;
+      if (feedToolbar) {
+        feedToolbar.hidden = false;
+        animateViewEnter(feedToolbar);
+      }
+      if (buildsGrid) {
+        buildsGrid.hidden = false;
+        animateViewEnter(buildsGrid);
+      }
       if (window.location.hash.startsWith("#profile/")) {
         try {
           history.replaceState(null, "", window.location.pathname + window.location.search);
@@ -3072,6 +3088,7 @@
         closeProfileView();
       } else {
         syncFeedTabs();
+        animateViewEnter(buildsGrid);
       }
       loadPostsFromApi(1);
     }
