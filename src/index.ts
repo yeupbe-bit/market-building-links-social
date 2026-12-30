@@ -1,19 +1,8 @@
-export interface EmailSenderBinding {
-  send(message: {
-    from: string | { email: string; name?: string };
-    to: string | string[];
-    subject: string;
-    text?: string;
-    html?: string;
-  }): Promise<{ messageId?: string } | void>;
-}
-
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
-  EMAIL?: EmailSenderBinding;
-  EMAIL_FROM?: string;
-  RESEND_API_KEY?: string;
+  GMAIL_RELAY_URL?: string;
+  GMAIL_RELAY_SECRET?: string;
   APP_NAME?: string;
 }
 
@@ -544,8 +533,12 @@ async function hashVerificationCode(
 }
 
 function isEmailDeliveryConfigured(env: Env): boolean {
-  const hasFrom = Boolean(env.EMAIL_FROM && env.EMAIL_FROM.trim());
-  return Boolean((env.EMAIL && hasFrom) || (env.RESEND_API_KEY && hasFrom));
+  return Boolean(
+    env.GMAIL_RELAY_URL &&
+    env.GMAIL_RELAY_URL.trim() &&
+    env.GMAIL_RELAY_SECRET &&
+    env.GMAIL_RELAY_SECRET.trim()
+  );
 }
 
 function escapeHtml(text: string): string {
@@ -561,60 +554,40 @@ async function sendTransactionalEmail(
   env: Env,
   params: { to: string; subject: string; text: string; html: string }
 ): Promise<{ ok: true } | { ok: false; error: string; notConfigured?: boolean }> {
-  const fromAddress = (env.EMAIL_FROM || "").trim();
-  const appName = (env.APP_NAME || "Static Build Hub").trim();
+  const relayUrl = (env.GMAIL_RELAY_URL || "").trim();
+  const relaySecret = (env.GMAIL_RELAY_SECRET || "").trim();
 
-  if (env.EMAIL && fromAddress) {
-    try {
-      await env.EMAIL.send({
-        from: { email: fromAddress, name: appName },
+  if (!relayUrl || !relaySecret) {
+    return {
+      ok: false,
+      notConfigured: true,
+      error: "Email sending is not configured yet. Set GMAIL_RELAY_URL and GMAIL_RELAY_SECRET.",
+    };
+  }
+
+  try {
+    const res = await fetch(relayUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        secret: relaySecret,
         to: params.to,
         subject: params.subject,
-        text: params.text,
-        html: params.html,
-      });
-      return { ok: true };
-    } catch (err) {
-      console.error("Cloudflare EMAIL binding send failed:", err);
-      const msg = err instanceof Error ? err.message : "Failed to send email.";
-      return { ok: false, error: msg };
+        body: params.text,
+      }),
+    });
+    if (!res.ok) {
+      const bodyText = await res.text().catch(() => "");
+      console.error("Gmail relay send failed:", res.status, bodyText);
+      return { ok: false, error: `Email relay rejected request (${res.status}).` };
     }
+    return { ok: true };
+  } catch (err) {
+    console.error("Gmail relay fetch error:", err);
+    return { ok: false, error: "Could not reach email relay." };
   }
-
-  if (env.RESEND_API_KEY && fromAddress) {
-    try {
-      const res = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${env.RESEND_API_KEY.trim()}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          from: `${appName} <${fromAddress}>`,
-          to: [params.to],
-          subject: params.subject,
-          text: params.text,
-          html: params.html,
-        }),
-      });
-      if (!res.ok) {
-        const bodyText = await res.text().catch(() => "");
-        console.error("Resend email send failed:", res.status, bodyText);
-        return { ok: false, error: `Email provider rejected request (${res.status}).` };
-      }
-      return { ok: true };
-    } catch (err) {
-      console.error("Resend email fetch error:", err);
-      return { ok: false, error: "Could not reach email provider." };
-    }
-  }
-
-  return {
-    ok: false,
-    notConfigured: true,
-    error:
-      "Email sending is not configured yet. Connect a domain to Cloudflare Email Service (with send_email binding + EMAIL_FROM) or configure RESEND_API_KEY + EMAIL_FROM.",
-  };
 }
 
 function parseStrictBuildUrl(raw: string): { buildId: string; url: string } | null {
@@ -1413,8 +1386,7 @@ async function handleForgotPassword(request: Request, env: Env): Promise<Respons
   if (!isEmailDeliveryConfigured(env)) {
     return jsonResponse(
       {
-        error:
-          "Email sending is not configured yet. Connect a domain to Cloudflare Email Service (send_email binding + EMAIL_FROM) or configure RESEND_API_KEY + EMAIL_FROM.",
+        error: "Email sending is not configured yet. Set GMAIL_RELAY_URL and GMAIL_RELAY_SECRET.",
         email_configured: false,
       },
       503
