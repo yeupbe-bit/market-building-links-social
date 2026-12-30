@@ -40,11 +40,13 @@ interface PostRow {
   notes: string;
   status: "active" | "quarantined" | "removed";
   like_count: number;
+  favorite_count?: number;
   report_count: number;
   created_at: number;
   updated_at: number;
   username?: string;
   liked_by_me?: number;
+  favorited_by_me?: number;
 }
 
 interface BuildCacheRow {
@@ -194,6 +196,7 @@ function ensureSchema(db: D1Database): Promise<void> {
           notes TEXT NOT NULL DEFAULT '',
           status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'quarantined', 'removed')),
           like_count INTEGER NOT NULL DEFAULT 0,
+          favorite_count INTEGER NOT NULL DEFAULT 0,
           report_count INTEGER NOT NULL DEFAULT 0,
           created_at INTEGER NOT NULL DEFAULT (unixepoch()),
           updated_at INTEGER NOT NULL DEFAULT (unixepoch())
@@ -227,6 +230,14 @@ function ensureSchema(db: D1Database): Promise<void> {
           PRIMARY KEY (user_id, post_id)
         )`,
         `CREATE INDEX IF NOT EXISTS idx_post_likes_post ON post_likes (post_id)`,
+        `CREATE TABLE IF NOT EXISTS post_favorites (
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+          created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+          PRIMARY KEY (user_id, post_id)
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_post_favorites_post ON post_favorites (post_id, created_at DESC)`,
+        `CREATE INDEX IF NOT EXISTS idx_post_favorites_user ON post_favorites (user_id, created_at DESC)`,
         `CREATE TABLE IF NOT EXISTS reports (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
@@ -278,6 +289,13 @@ function ensureSchema(db: D1Database): Promise<void> {
       await db
         .prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users (email) WHERE email IS NOT NULL AND email != ''")
         .run();
+
+      // Safe additive column migration for existing production posts table
+      const postCols = await db.prepare("PRAGMA table_info(posts)").all<{ name: string }>();
+      const hasFavCount = (postCols.results ?? []).some((c) => c.name === "favorite_count");
+      if (!hasFavCount) {
+        await db.prepare("ALTER TABLE posts ADD COLUMN favorite_count INTEGER NOT NULL DEFAULT 0").run();
+      }
 
       // Safe additive column migration for existing production reports table
       const reportCols = await db.prepare("PRAGMA table_info(reports)").all<{ name: string }>();
@@ -1048,6 +1066,153 @@ function shuffleArray<T>(items: T[]): T[] {
   return copy;
 }
 
+// --- Content Safety Regex Filters (usernames & notes) ---
+
+const ZERO_WIDTH_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
+const USERNAME_FORMAT_RE = /^[a-zA-Z0-9_-]{3,32}$/;
+
+// Blocked severe slurs & hate speech (checked against normalized & separator-stripped text)
+const BLOCKED_SLUR_PATTERNS: RegExp[] = [
+  /\bn[i1!|l]+g+[e3a4@]*r+s?\b/i,
+  /\bn[i1!|l]+g+a+s?\b/i,
+  /\bf[a4@]+g+[o0]*t+s?\b/i,
+  /\bf[a4@]+g+s?\b/i,
+  /\bk[i1!|]+k[e3]+s?\b/i,
+  /\bch[i1!|]+n+k+s?\b/i,
+  /\bg[o0]{2,}k+s?\b/i,
+  /\bsp[i1!|]+c+k?s?\b/i,
+  /\bw[e3]+tb[a4@]+ck+s?\b/i,
+  /\btr[a4@]+n+y+\b/i,
+  /\btr[a4@]+n+i+[e3]+s?\b/i,
+  /\br[e3]+t[a4@]+rd(?:ed|s)?\b/i,
+  /\bc[o0]{2,}n+s?\b/i,
+  /\bd[y1!|]+k[e3]+s?\b/i,
+  /\bn[a4@]+z[i1!|]+s?\b/i,
+  /\bh[i1!|]+tl[e3]+r+\b/i,
+  /\bkkk\b/i,
+];
+
+// Blocked swear & offensive words (word-boundary matched on normalized text to avoid false positives like "classic", "shift", "grape")
+const BLOCKED_PROFANITY_PATTERNS: RegExp[] = [
+  /\bf+[\s._-]*u+[\s._-]*c+[\s._-]*k+(?:er|ers|ed|ing|s|head|face|wit|tard|off)?\b/i,
+  /\bmoth?e?r?[\s._-]*f+u+c+k+(?:er|ers|ing|ed|s)?\b/i,
+  /\bsh+[i1!|]+t+(?:ty|ter|ting|ted|s|head|hole|show|post|stain)?\b/i,
+  /\bb+[i1!|]+t+c+h+(?:es|ed|ing|y)?\b/i,
+  /\bc+u+n+t+s?\b/i,
+  /\b[a4@]+s+s+h+[o0]+l+[e3]+s?\b/i,
+  /\b[a4@]+s+s+(?:hat|wipe|face|clown|bag)?\b/i,
+  /\bd+[i1!|]+c+k+(?:s|head|bag|face|wad|weed)?\b/i,
+  /\bc+[o0]+c+k+(?:s|sucker|suckers|sucking|head)?\b/i,
+  /\bp+u+s+s+(?:y|ies)\b/i,
+  /\bsl+u+t+s?\b/i,
+  /\bwh+[o0]+r+[e3]+s?\b/i,
+  /\bb+[a4@]+s+t+[a4@]+r+d+s?\b/i,
+  /\bd+[a4@]+m+n+(?:ed|it)?\b/i,
+  /\bcr+[a4@]+p+(?:py|ped|ping|s)?\b/i,
+  /\bp+[i1!|]+s+s+(?:ed|es|ing|off)?\b/i,
+  /\bw+[a4@]+n+k+(?:er|ers|ing|s)?\b/i,
+  /\btw+[a4@]+t+s?\b/i,
+  /\bp+[e3]+n+[i1!|]+s+\b/i,
+  /\bv+[a4@]+g+[i1!|]+n+[a4@]+\b/i,
+  /\bp+[o0]+r+n+(?:o|ography|hub)?\b/i,
+  /\br+[a4@]+p+[e3]+(?:d|r|rs|s|ist|ists)?\b/i,
+  /\bkys\b/i,
+  /\bkill[\s._-]*yourself\b/i,
+  /\bneck[\s._-]*yourself\b/i,
+  /\bgo[\s._-]*die\b/i,
+  /\bputa(?:ng(?:ina)?)?\b/i,
+  /\bgago\b/i,
+  /\btangina\b/i,
+  /\bbobo\b/i,
+  /\btanga\b/i,
+  /\bulol\b/i,
+  /\btarantado\b/i,
+];
+
+// Compact slur substrings caught even when obfuscated without spaces (e.g. "x_n1gg3r_x")
+const COMPACT_SLUR_PATTERNS: RegExp[] = [
+  /n[i1]+g+e*r/,
+  /n[i1]+g+a+/,
+  /f[a4]+g+o+t/,
+  /r[e3]+t[a4]+rd/,
+  /ch[i1]+nk/,
+  /w[e3]+tb[a4]+ck/,
+  /tr[a4]+nn[yi1]/,
+  /k[i1]+ll+yourself/,
+  /m[o0]+th[e3]*rfuck/,
+  /p[u]+t[a4]+ng[i1]+n[a4]+/,
+];
+
+function normalizeForModeration(input: string): { spaced: string; compact: string } {
+  const cleaned = String(input ?? "")
+    .replace(ZERO_WIDTH_RE, "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
+  const leet = cleaned
+    .replace(/[@4]/g, "a")
+    .replace(/3/g, "e")
+    .replace(/[1!|]/g, "i")
+    .replace(/0/g, "o")
+    .replace(/[$5]/g, "s")
+    .replace(/7/g, "t")
+    .replace(/8/g, "b");
+
+  // Keep word boundaries for underscores/dashes/dots so usernames like "cool_fuck_99" are caught
+  const spaced = leet
+    .replace(/[_\-.]+/g, " ")
+    .replace(/(.)\1{2,}/g, "$1$1")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const compact = spaced.replace(/[^a-z]/g, "");
+  return { spaced, compact };
+}
+
+function containsOffensiveLanguage(input: string): boolean {
+  if (!input) return false;
+  const { spaced, compact } = normalizeForModeration(input);
+  if (!spaced && !compact) return false;
+
+  for (const re of BLOCKED_SLUR_PATTERNS) {
+    if (re.test(spaced)) return true;
+  }
+  for (const re of BLOCKED_PROFANITY_PATTERNS) {
+    if (re.test(spaced)) return true;
+  }
+  for (const re of COMPACT_SLUR_PATTERNS) {
+    if (re.test(compact)) return true;
+  }
+  return false;
+}
+
+function validateUsername(username: string): string | null {
+  if (!USERNAME_FORMAT_RE.test(username)) {
+    return "Username must be 3-32 characters (letters, numbers, _ or -).";
+  }
+  if (/^[_-]+$/.test(username)) {
+    return "Username must include at least one letter or number.";
+  }
+  if (containsOffensiveLanguage(username)) {
+    return "Username contains prohibited or offensive language.";
+  }
+  return null;
+}
+
+function validateNotes(notes: string): string | null {
+  if (notes.length > 500) {
+    return "Notes must be 500 characters or fewer.";
+  }
+  if (/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(notes)) {
+    return "Notes contain invalid control characters.";
+  }
+  if (containsOffensiveLanguage(notes)) {
+    return "Notes contain prohibited or offensive language. Please keep descriptions respectful.";
+  }
+  return null;
+}
+
 function formatPost(row: PostRow) {
   let parsedTags: string[] = [];
   try {
@@ -1070,6 +1235,8 @@ function formatPost(row: PostRow) {
     status: row.status,
     like_count: row.like_count,
     liked_by_me: Boolean(row.liked_by_me),
+    favorite_count: Number(row.favorite_count ?? 0),
+    favorited_by_me: Boolean(row.favorited_by_me),
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -1086,8 +1253,9 @@ async function handleRegister(request: Request, env: Env): Promise<Response> {
   const rawEmail = body.email != null ? String(body.email).trim() : "";
   const email = rawEmail ? normalizeEmail(rawEmail) : null;
 
-  if (!/^[a-zA-Z0-9_-]{3,32}$/.test(username)) {
-    return errorResponse("Username must be 3-32 characters (letters, numbers, _ or -).", 400);
+  const usernameError = validateUsername(username);
+  if (usernameError) {
+    return errorResponse(usernameError, 400);
   }
   if (password.length < 8 || password.length > 128) {
     return errorResponse("Password must be 8-128 characters.", 400);
@@ -1707,14 +1875,15 @@ async function handleListPosts(request: Request, env: Env, url: URL): Promise<Re
     const pivot = randomIntInclusive(bounds.min_id, bounds.max_id);
     const firstBatch = await env.DB.prepare(
       `SELECT p.*, u.username,
-              EXISTS(SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = ?) AS liked_by_me
+              EXISTS(SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = ?) AS liked_by_me,
+              EXISTS(SELECT 1 FROM post_favorites pf WHERE pf.post_id = p.id AND pf.user_id = ?) AS favorited_by_me
        FROM posts p
        JOIN users u ON u.id = p.user_id
        WHERE ${whereClause} AND p.id >= ?
        ORDER BY p.id ASC
        LIMIT ?`
     )
-      .bind(viewerId, ...whereBinds, pivot, limit)
+      .bind(viewerId, viewerId, ...whereBinds, pivot, limit)
       .all<PostRow>();
 
     let rows = firstBatch.results ?? [];
@@ -1722,14 +1891,15 @@ async function handleListPosts(request: Request, env: Env, url: URL): Promise<Re
       const remaining = limit - rows.length;
       const wrapBatch = await env.DB.prepare(
         `SELECT p.*, u.username,
-                EXISTS(SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = ?) AS liked_by_me
+                EXISTS(SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = ?) AS liked_by_me,
+                EXISTS(SELECT 1 FROM post_favorites pf WHERE pf.post_id = p.id AND pf.user_id = ?) AS favorited_by_me
          FROM posts p
          JOIN users u ON u.id = p.user_id
          WHERE ${whereClause} AND p.id < ?
          ORDER BY p.id ASC
          LIMIT ?`
       )
-        .bind(viewerId, ...whereBinds, pivot, remaining)
+        .bind(viewerId, viewerId, ...whereBinds, pivot, remaining)
         .all<PostRow>();
       rows = rows.concat(wrapBatch.results ?? []);
     }
@@ -1767,14 +1937,15 @@ async function handleListPosts(request: Request, env: Env, url: URL): Promise<Re
 
   const result = await env.DB.prepare(
     `SELECT p.*, u.username,
-            EXISTS(SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = ?) AS liked_by_me
+            EXISTS(SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = ?) AS liked_by_me,
+            EXISTS(SELECT 1 FROM post_favorites pf WHERE pf.post_id = p.id AND pf.user_id = ?) AS favorited_by_me
      FROM posts p
      JOIN users u ON u.id = p.user_id
      WHERE ${whereClause}
      ORDER BY ${orderBy}
      LIMIT ? OFFSET ?`
   )
-    .bind(viewerId, ...whereBinds, limit, safeOffset)
+    .bind(viewerId, viewerId, ...whereBinds, limit, safeOffset)
     .all<PostRow>();
 
   return jsonResponse({
@@ -1800,12 +1971,13 @@ async function handleGetPost(request: Request, env: Env, postIdStr: string): Pro
 
   const row = await env.DB.prepare(
     `SELECT p.*, u.username,
-            EXISTS(SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = ?) AS liked_by_me
+            EXISTS(SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = ?) AS liked_by_me,
+            EXISTS(SELECT 1 FROM post_favorites pf WHERE pf.post_id = p.id AND pf.user_id = ?) AS favorited_by_me
      FROM posts p
      JOIN users u ON u.id = p.user_id
      WHERE p.id = ?`
   )
-    .bind(viewerId, postId)
+    .bind(viewerId, viewerId, postId)
     .first<PostRow>();
 
   if (!row) {
@@ -1991,7 +2163,11 @@ async function handleCreatePost(request: Request, env: Env): Promise<Response> {
   const authorName = meta.author || String(body.author_name ?? "").trim().slice(0, 80);
   const imageUrl = meta.imageUrl || sanitizeHttpUrl(body.image_url);
   const tags = JSON.stringify(sanitizedTags);
-  const notes = String(body.notes ?? "").trim().slice(0, 1000);
+  const notes = String(body.notes ?? "").trim().slice(0, 500);
+  const notesError = validateNotes(notes);
+  if (notesError) {
+    return errorResponse(notesError, 400);
+  }
 
   try {
     const inserted = await env.DB.prepare(
@@ -2064,7 +2240,13 @@ async function handleUpdatePost(request: Request, env: Env, postIdStr: string): 
   const tags =
     body.tags !== undefined ? JSON.stringify(sanitizeTags(body.tags)) : existing.tags;
   const notes =
-    body.notes !== undefined ? String(body.notes ?? "").trim().slice(0, 1000) : existing.notes;
+    body.notes !== undefined ? String(body.notes ?? "").trim().slice(0, 500) : existing.notes;
+  if (body.notes !== undefined) {
+    const notesError = validateNotes(notes);
+    if (notesError) {
+      return errorResponse(notesError, 400);
+    }
+  }
 
   const updated = await env.DB.prepare(
     `UPDATE posts
@@ -2090,11 +2272,18 @@ async function handleUpdatePost(request: Request, env: Env, postIdStr: string): 
     .bind(postId, user.id)
     .first<{ liked: number }>();
 
+  const favRow = await env.DB.prepare(
+    "SELECT 1 AS favorited FROM post_favorites WHERE post_id = ? AND user_id = ?"
+  )
+    .bind(postId, user.id)
+    .first<{ favorited: number }>();
+
   return jsonResponse({
     post: formatPost({
       ...updated,
       username: ownerRow?.username,
       liked_by_me: likeRow ? 1 : 0,
+      favorited_by_me: favRow ? 1 : 0,
     }),
   });
 }
@@ -2191,6 +2380,116 @@ async function handleToggleLike(request: Request, env: Env, postIdStr: string): 
     console.error("handleToggleLike failed:", { postId, userId: user.id, error: err });
     return errorResponse("Failed to toggle like.", 500);
   }
+}
+
+async function handleToggleFavorite(request: Request, env: Env, postIdStr: string): Promise<Response> {
+  const user = await getAuthenticatedUser(request, env);
+  if (!user) return errorResponse("Authentication required.", 401);
+
+  const postId = Number(postIdStr);
+  if (!Number.isInteger(postId) || postId <= 0) {
+    return errorResponse("Invalid post ID.", 400);
+  }
+
+  const post = await env.DB.prepare("SELECT id, status FROM posts WHERE id = ?")
+    .bind(postId)
+    .first<{ id: number; status: string }>();
+
+  if (!post || post.status !== "active") {
+    return errorResponse("Post not found.", 404);
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+
+  try {
+    const existingFav = await env.DB.prepare(
+      "SELECT 1 AS favorited FROM post_favorites WHERE user_id = ? AND post_id = ?"
+    )
+      .bind(user.id, postId)
+      .first<{ favorited: number }>();
+
+    const shouldFavorite = !existingFav;
+
+    const statements = shouldFavorite
+      ? [
+          env.DB.prepare("INSERT OR IGNORE INTO post_favorites (user_id, post_id) VALUES (?, ?)").bind(
+            user.id,
+            postId
+          ),
+          env.DB.prepare(
+            `UPDATE posts
+             SET favorite_count = (SELECT COUNT(*) FROM post_favorites WHERE post_id = ?),
+                 updated_at = ?
+             WHERE id = ?`
+          ).bind(postId, now, postId),
+          env.DB.prepare("SELECT favorite_count FROM posts WHERE id = ?").bind(postId),
+        ]
+      : [
+          env.DB.prepare("DELETE FROM post_favorites WHERE user_id = ? AND post_id = ?").bind(
+            user.id,
+            postId
+          ),
+          env.DB.prepare(
+            `UPDATE posts
+             SET favorite_count = (SELECT COUNT(*) FROM post_favorites WHERE post_id = ?),
+                 updated_at = ?
+             WHERE id = ?`
+          ).bind(postId, now, postId),
+          env.DB.prepare("SELECT favorite_count FROM posts WHERE id = ?").bind(postId),
+        ];
+
+    const batchResults = await env.DB.batch(statements);
+    const countRow = batchResults[2]?.results?.[0] as { favorite_count: number } | undefined;
+
+    return jsonResponse({
+      post_id: postId,
+      favorited: shouldFavorite,
+      favorite_count: countRow?.favorite_count ?? 0,
+    });
+  } catch (err) {
+    console.error("handleToggleFavorite failed:", { postId, userId: user.id, error: err });
+    return errorResponse("Failed to toggle favorite.", 500);
+  }
+}
+
+async function handleGetPostFavorites(request: Request, env: Env, postIdStr: string): Promise<Response> {
+  const postId = Number(postIdStr);
+  if (!Number.isInteger(postId) || postId <= 0) {
+    return errorResponse("Invalid post ID.", 400);
+  }
+
+  const post = await env.DB.prepare("SELECT id, status, user_id, favorite_count FROM posts WHERE id = ?")
+    .bind(postId)
+    .first<{ id: number; status: string; user_id: number; favorite_count: number }>();
+
+  if (!post || post.status === "removed") {
+    return errorResponse("Post not found.", 404);
+  }
+
+  const currentUser = await getAuthenticatedUser(request, env);
+  const isAdmin = currentUser?.role === "admin";
+  const isOwner = currentUser !== null && post.user_id === currentUser.id;
+  if (post.status === "quarantined" && !isAdmin && !isOwner) {
+    return errorResponse("Post not found.", 404);
+  }
+
+  const rows = await env.DB.prepare(
+    `SELECT u.id, u.username, pf.created_at AS favorited_at
+     FROM post_favorites pf
+     JOIN users u ON u.id = pf.user_id
+     WHERE pf.post_id = ?
+     ORDER BY pf.created_at DESC
+     LIMIT 100`
+  )
+    .bind(postId)
+    .all<{ id: number; username: string; favorited_at: number }>();
+
+  const favorites = rows.results ?? [];
+  return jsonResponse({
+    post_id: postId,
+    favorite_count: Math.max(Number(post.favorite_count ?? 0), favorites.length),
+    favorites,
+  });
 }
 
 // --- Reports Handler ---
@@ -2776,6 +3075,14 @@ export default {
       const likeMatch = path.match(/^\/api\/posts\/(\d+)\/like$/);
       if (likeMatch && method === "POST") {
         return await handleToggleLike(request, env, likeMatch[1]);
+      }
+      const favoriteMatch = path.match(/^\/api\/posts\/(\d+)\/favorite$/);
+      if (favoriteMatch && method === "POST") {
+        return await handleToggleFavorite(request, env, favoriteMatch[1]);
+      }
+      const favoritesListMatch = path.match(/^\/api\/posts\/(\d+)\/favorites$/);
+      if (favoritesListMatch && method === "GET") {
+        return await handleGetPostFavorites(request, env, favoritesListMatch[1]);
       }
       const refreshMatch = path.match(/^\/api\/posts\/(\d+)\/refresh$/);
       if (refreshMatch && method === "POST") {

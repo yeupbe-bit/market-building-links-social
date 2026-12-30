@@ -129,10 +129,22 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
                autocomplete="off" spellcheck="false" aria-label="Search builds">
       </div>
       <nav class="feed-tabs" aria-label="Build feeds">
-        <button id="feedTabNew" type="button" class="feed-tab active" data-feed="newest" aria-pressed="true">New Builds</button>
-        <button id="feedTabPopular" type="button" class="feed-tab" data-feed="popular" aria-pressed="false">Popular Builds</button>
-        <button id="feedTabRandom" type="button" class="feed-tab" data-feed="random" aria-pressed="false">Random Builds</button>
-        <button id="feedTabProfile" type="button" class="feed-tab" data-feed="profile" aria-pressed="false">My Profile</button>
+        <button id="feedTabNew" type="button" class="feed-tab active" data-feed="newest" aria-pressed="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+          <span>New Builds</span>
+        </button>
+        <button id="feedTabPopular" type="button" class="feed-tab" data-feed="popular" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2c.5 3.5 3 5.5 4.5 7.5a6.5 6.5 0 1 1-9.5-.5c.5 1 1.5 1.5 2 1.5-1-2.5 0-6 3-8.5z"/></svg>
+          <span>Popular Builds</span>
+        </button>
+        <button id="feedTabRandom" type="button" class="feed-tab" data-feed="random" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></svg>
+          <span>Random Builds</span>
+        </button>
+        <button id="feedTabProfile" type="button" class="feed-tab" data-feed="profile" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="8" r="4"/></svg>
+          <span>My Profile</span>
+        </button>
       </nav>
     </div>
 
@@ -140,24 +152,35 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
 
       <button id="favFilterBtn" class="fav-filter" type="button" aria-pressed="false" title="Show favorites only">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
-             stroke-linecap="round" stroke-linejoin="round">
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 3l2.9 5.9 6.5 0.9-4.7 4.6 1.1 6.5L12 17.8 6.2 20.9l1.1-6.5L2.6 9.8l6.5-0.9L12 3z"/>
         </svg>
-        Favorites <span id="favCount" class="fav-count">0</span>
+        <span>Favorites</span>
       </button>
 
       <button id="tagsFilterBtn" class="fav-filter" type="button" title="Browse tags" aria-haspopup="dialog" aria-expanded="false">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
-             stroke-linecap="round" stroke-linejoin="round">
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8z"/>
           <circle cx="7" cy="7" r="1.4"/>
         </svg>
-        Tags
+        <span>Tags</span>
+      </button>
+
+      <button id="feedRefreshBtn" class="fav-filter" type="button" title="Refresh feed" aria-label="Refresh feed">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>
+        </svg>
+        <span>Refresh</span>
       </button>
 
       <div id="tagFilterBar" class="tag-filter-bar" hidden>
         <span id="tagFilterPill" class="tag-filter-pill"></span>
-        <button id="tagFilterClearBtn" class="tag-filter-clear" type="button" aria-label="Clear all filters">Clear filters</button>
+        <button id="tagFilterClearBtn" class="tag-filter-clear" type="button" aria-label="Clear all filters">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+          <span>Clear filters</span>
+        </button>
       </div>
     </div>
 
@@ -171,44 +194,72 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
               <span id="profileRoleBadge" class="profile-role-badge" hidden>Admin</span>
             </div>
             <p class="profile-stats">
-              <span><strong id="profilePostCount">0</strong> builds posted</span>
+              <span class="stat-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg><strong id="profilePostCount">0</strong> builds posted</span>
               <span aria-hidden="true">·</span>
-              <span><strong id="profileLikeCount">0</strong> total likes</span>
-              <span id="profileJoinedWrap" hidden>
+              <span class="stat-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-4.35-9.33-8.36C.8 9.45 2.4 5.5 6.2 5.1c2.1-.22 4.1.85 5.8 2.7 1.7-1.85 3.7-2.92 5.8-2.7 3.8.4 5.4 4.35 3.53 7.54C19 16.65 12 21 12 21z"/></svg><strong id="profileLikeCount">0</strong> total likes</span>
+              <span id="profileJoinedWrap" class="stat-item" hidden>
                 <span aria-hidden="true">·</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/></svg>
                 <span id="profileJoinedText">Joined</span>
               </span>
             </p>
           </div>
         </div>
         <div class="profile-actions">
-          <button id="profileBackBtn" type="button" class="btn-outline">Back to Feed</button>
-          <button id="profileSearchBtn" type="button" class="btn-secondary" hidden>Search Builds</button>
-          <button id="profileAddBtn" type="button" class="btn-primary">Add Build</button>
-          <button id="profileAdminBtn" type="button" class="btn-admin" hidden>Admin Panel</button>
-          <button id="profileLogoutBtn" type="button" class="btn-danger">Sign Out</button>
+          <button id="profileBackBtn" type="button" class="btn-outline btn-with-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
+            <span>Back to Feed</span>
+          </button>
+          <button id="profileSearchBtn" type="button" class="btn-secondary btn-with-icon" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+            <span>Search Builds</span>
+          </button>
+          <button id="profileAddBtn" type="button" class="btn-primary btn-with-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+            <span>Add Build</span>
+          </button>
+          <button id="profileAdminBtn" type="button" class="btn-admin btn-with-icon" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4v5c0 5-3.5 8.5-8 9-4.5-.5-8-4-8-9V7l8-4z"/></svg>
+            <span>Admin Panel</span>
+          </button>
+          <button id="profileLogoutBtn" type="button" class="btn-danger btn-with-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
+            <span>Sign Out</span>
+          </button>
         </div>
       </div>
 
       <div id="profileEmailCard" class="profile-email-card" hidden>
         <div class="profile-email-head">
           <div>
-            <h3 class="profile-email-title">Recovery Email</h3>
+            <h3 class="profile-email-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+              <span>Recovery Email</span>
+            </h3>
             <p id="profileEmailStatusText" class="profile-email-sub">Optional — lets you recover your username or reset your password with a 4-character code.</p>
           </div>
           <span id="profileEmailBadge" class="email-badge" hidden>Verified</span>
         </div>
         <div id="profileEmailCurrentRow" class="profile-email-current" hidden>
           <span id="profileEmailCurrentVal" class="profile-email-value"></span>
-          <button id="profileEmailRemoveBtn" type="button" class="btn-danger btn-compact">Remove Email</button>
+          <button id="profileEmailRemoveBtn" type="button" class="btn-danger btn-compact btn-with-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/></svg>
+            <span>Remove Email</span>
+          </button>
         </div>
         <form id="profileEmailForm" class="profile-email-form">
           <input id="profileEmailInput" class="text-input" type="email" maxlength="254" autocomplete="email" placeholder="Add or update recovery email…">
-          <button id="profileEmailSendBtn" type="submit" class="btn-secondary btn-compact">Send Code</button>
+          <button id="profileEmailSendBtn" type="submit" class="btn-secondary btn-compact btn-with-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+            <span>Send Code</span>
+          </button>
         </form>
         <form id="profileEmailVerifyForm" class="profile-email-form" hidden>
           <input id="profileEmailCodeInput" class="text-input code-input" type="text" maxlength="4" autocapitalize="characters" autocomplete="one-time-code" placeholder="ABCD">
-          <button id="profileEmailVerifyBtn" type="submit" class="btn-primary btn-compact">Verify &amp; Save</button>
+          <button id="profileEmailVerifyBtn" type="submit" class="btn-primary btn-compact btn-with-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+            <span>Verify &amp; Save</span>
+          </button>
         </form>
         <div id="profileEmailMsg" class="status-msg" role="status" aria-live="polite"></div>
       </div>
@@ -218,9 +269,15 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
 
     <section id="buildsGrid" class="main-container" aria-label="Community builds" aria-live="polite"></section>
     <nav id="feedPagination" class="pagination" aria-label="Builds pagination" hidden>
-      <button id="pagePrevBtn" type="button" class="btn-outline" disabled>Previous</button>
+      <button id="pagePrevBtn" type="button" class="btn-outline btn-with-icon" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
+        <span>Previous</span>
+      </button>
       <span id="pageInfo" class="page-info">Page 1 of 1</span>
-      <button id="pageNextBtn" type="button" class="btn-outline" disabled>Next</button>
+      <button id="pageNextBtn" type="button" class="btn-outline btn-with-icon" disabled>
+        <span>Next</span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+      </button>
     </nav>
   </main>
 
@@ -271,6 +328,9 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
           <button id="modalFavBtn" type="button" class="modal-icon-btn outline" aria-label="Add to favorites" title="Add to favorites" aria-pressed="false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.9 5.9 6.5 0.9-4.7 4.6 1.1 6.5L12 17.8 6.2 20.9l1.1-6.5L2.6 9.8l6.5-0.9L12 3z"/></svg>
           </button>
+          <button id="modalFavUsersBtn" type="button" class="modal-icon-btn outline" aria-label="See who favorited this build" title="Favorited by">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          </button>
           <div class="spacer"></div>
           <button id="modalReportBtn" type="button" class="modal-icon-btn outline" aria-label="Report build" title="Report build">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V4"/><path d="M4 5h12l-2 4 2 4H4"/></svg>
@@ -298,8 +358,14 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
           <span id="confirmBanAuthorLabel">Also ban this build author (reversible in Admin → Bans).</span>
         </label>
         <div class="modal-actions" style="justify-content: flex-end; margin-top: 16px;">
-          <button id="confirmCancelBtn" type="button" class="btn-outline">Cancel</button>
-          <button id="confirmOkBtn" type="button" class="btn-danger">Delete</button>
+          <button id="confirmCancelBtn" type="button" class="btn-outline btn-with-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            <span>Cancel</span>
+          </button>
+          <button id="confirmOkBtn" type="button" class="btn-danger btn-with-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/></svg>
+            <span>Delete</span>
+          </button>
         </div>
       </div>
     </div>
@@ -322,7 +388,10 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
           <div id="addTagPicker" class="tag-fields"></div>
           <div id="addStatus" class="status-msg" role="status" aria-live="polite"></div>
           <div class="io-actions">
-            <button type="submit" class="btn-primary">Add Build</button>
+            <button type="submit" class="btn-primary btn-with-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+              <span>Add Build</span>
+            </button>
           </div>
         </form>
       </div>
@@ -346,10 +415,14 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
           <p class="picker-hint" id="editTitleHint"><strong>Pick one tag per category.</strong></p>
           <label class="field-label" for="editNotesInput">Notes</label>
           <textarea id="editNotesInput" class="text-input notes" maxlength="500" placeholder="Updates, colours, tips…"></textarea>
+          <div id="editStatus" class="status-msg" role="status" aria-live="polite"></div>
           <label class="field-label">Tags <span id="editTagCount" class="picker-count">0 selected</span></label>
           <div id="editTagPicker" class="tag-fields"></div>
           <div class="io-actions">
-            <button type="submit" class="btn-primary">Save Changes</button>
+            <button type="submit" class="btn-primary btn-with-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+              <span>Save Changes</span>
+            </button>
           </div>
         </form>
       </div>
@@ -397,12 +470,24 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
         <div id="ioStatus" class="status-msg" role="status" aria-live="polite"></div>
 
         <div class="io-actions">
-          <button id="exportBtn" class="btn-primary">Copy Links</button>
-          <button id="uploadBtn" class="btn-secondary">Upload File</button>
+          <button id="exportBtn" class="btn-primary btn-with-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>
+            <span>Copy Links</span>
+          </button>
+          <button id="uploadBtn" class="btn-secondary btn-with-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>
+            <span>Upload File</span>
+          </button>
         </div>
         <div class="io-actions" style="margin-top:10px">
-          <button id="downloadBtn" class="btn-outline">Download Backup</button>
-          <button id="importBtn" class="btn-outline">Import Links</button>
+          <button id="downloadBtn" class="btn-outline btn-with-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
+            <span>Download Backup</span>
+          </button>
+          <button id="importBtn" class="btn-outline btn-with-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+            <span>Import Links</span>
+          </button>
         </div>
         <input id="fileInput" type="file" accept=".txt,.json,text/plain,application/json" hidden>
       </div>
@@ -423,8 +508,14 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
 
         <div id="authLoggedOutView">
           <div id="authTabs" class="auth-tabs" role="tablist">
-            <button id="authTabLogin" type="button" class="auth-tab active" role="tab" aria-selected="true">Sign In</button>
-            <button id="authTabRegister" type="button" class="auth-tab" role="tab" aria-selected="false">Register</button>
+            <button id="authTabLogin" type="button" class="auth-tab active btn-with-icon" role="tab" aria-selected="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/></svg>
+              <span>Sign In</span>
+            </button>
+            <button id="authTabRegister" type="button" class="auth-tab btn-with-icon" role="tab" aria-selected="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/></svg>
+              <span>Register</span>
+            </button>
           </div>
           <form id="authForm">
             <label class="field-label" for="authUsername">Username</label>
@@ -451,8 +542,14 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
             <input id="resetEmailInput" class="text-input" type="email" maxlength="254" autocomplete="email" placeholder="you@example.com" required>
             <div id="resetRequestStatus" class="status-msg" role="status" aria-live="polite"></div>
             <div class="io-actions">
-              <button id="resetRequestBackBtn" type="button" class="btn-outline">Back</button>
-              <button id="resetRequestSubmitBtn" type="submit" class="btn-primary">Send Code</button>
+              <button id="resetRequestBackBtn" type="button" class="btn-outline btn-with-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
+                <span>Back</span>
+              </button>
+              <button id="resetRequestSubmitBtn" type="submit" class="btn-primary btn-with-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+                <span>Send Code</span>
+              </button>
             </div>
           </form>
 
@@ -464,8 +561,14 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
             <input id="resetNewPasswordInput" class="text-input" type="password" maxlength="128" autocomplete="new-password" placeholder="At least 8 characters" required>
             <div id="resetConfirmStatus" class="status-msg" role="status" aria-live="polite"></div>
             <div class="io-actions">
-              <button id="resetConfirmBackBtn" type="button" class="btn-outline">Back</button>
-              <button id="resetConfirmSubmitBtn" type="submit" class="btn-primary">Reset Password</button>
+              <button id="resetConfirmBackBtn" type="button" class="btn-outline btn-with-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
+                <span>Back</span>
+              </button>
+              <button id="resetConfirmSubmitBtn" type="submit" class="btn-primary btn-with-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+                <span>Reset Password</span>
+              </button>
             </div>
           </form>
         </div>
@@ -479,9 +582,18 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
             </div>
           </div>
           <div class="io-actions">
-            <button id="authProfileBtn" type="button" class="btn-primary">My Profile</button>
-            <button id="authAdminBtn" type="button" class="btn-admin" hidden>Admin Panel</button>
-            <button id="logoutBtn" type="button" class="btn-danger">Sign Out</button>
+            <button id="authProfileBtn" type="button" class="btn-primary btn-with-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="8" r="4"/></svg>
+              <span>My Profile</span>
+            </button>
+            <button id="authAdminBtn" type="button" class="btn-admin btn-with-icon" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4v5c0 5-3.5 8.5-8 9-4.5-.5-8-4-8-9V7l8-4z"/></svg>
+              <span>Admin Panel</span>
+            </button>
+            <button id="logoutBtn" type="button" class="btn-danger btn-with-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
+              <span>Sign Out</span>
+            </button>
           </div>
         </div>
       </div>
@@ -513,8 +625,14 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
           <textarea id="reportDetails" class="text-input notes" maxlength="500" placeholder="Add context for moderators…"></textarea>
           <div id="reportStatus" class="status-msg" role="status" aria-live="polite"></div>
           <div class="io-actions">
-            <button type="button" id="reportCancelBtn" class="btn-outline">Cancel</button>
-            <button type="submit" id="reportSubmitBtn" class="btn-danger">Submit Report</button>
+            <button type="button" id="reportCancelBtn" class="btn-outline btn-with-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+              <span>Cancel</span>
+            </button>
+            <button type="submit" id="reportSubmitBtn" class="btn-danger btn-with-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21V4"/><path d="M4 5h12l-2 4 2 4H4"/></svg>
+              <span>Submit Report</span>
+            </button>
           </div>
         </form>
       </div>
@@ -534,16 +652,45 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
         </div>
         <div class="admin-toolbar">
           <div class="auth-tabs" role="tablist">
-            <button id="adminTabQuarantine" type="button" class="auth-tab active" role="tab" aria-selected="true">Quarantined</button>
-            <button id="adminTabReports" type="button" class="auth-tab" role="tab" aria-selected="false">Reports</button>
-            <button id="adminTabBans" type="button" class="auth-tab" role="tab" aria-selected="false">Bans</button>
+            <button id="adminTabQuarantine" type="button" class="auth-tab active btn-with-icon" role="tab" aria-selected="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+              <span>Quarantined</span>
+            </button>
+            <button id="adminTabReports" type="button" class="auth-tab btn-with-icon" role="tab" aria-selected="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21V4"/><path d="M4 5h12l-2 4 2 4H4"/></svg>
+              <span>Reports</span>
+            </button>
+            <button id="adminTabBans" type="button" class="auth-tab btn-with-icon" role="tab" aria-selected="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m4.9 4.9 14.2 14.2"/></svg>
+              <span>Bans</span>
+            </button>
           </div>
-          <button id="adminRefreshBtn" type="button" class="btn-outline">Refresh</button>
+          <button id="adminRefreshBtn" type="button" class="btn-outline btn-with-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+            <span>Refresh</span>
+          </button>
         </div>
         <div id="adminStatus" class="status-msg" role="status" aria-live="polite"></div>
         <div id="adminQuarantinePane" class="admin-list"></div>
         <div id="adminReportsPane" class="admin-list" hidden></div>
         <div id="adminBansPane" class="admin-list" hidden></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Favorited by modal -->
+  <div id="favUsersModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="favUsersModalTitle">
+    <div class="modal-window small">
+      <div class="modal-content">
+        <div class="modal-header">
+          <div>
+            <h2 id="favUsersModalTitle">Favorited By</h2>
+            <p id="favUsersSubtitle" class="modal-author">Users who favorited this build</p>
+          </div>
+          <button id="favUsersCloseBtn" class="modal-close" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg></button>
+        </div>
+        <div id="favUsersStatus" class="status-msg" role="status" aria-live="polite"></div>
+        <div id="favUsersList" class="fav-users-list"></div>
       </div>
     </div>
   </div>

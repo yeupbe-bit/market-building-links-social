@@ -195,10 +195,10 @@
     const profileEmailVerifyBtn = document.getElementById("profileEmailVerifyBtn");
     const profileEmailMsg = document.getElementById("profileEmailMsg");
     const profileBuildsGrid = document.getElementById("profileBuildsGrid");
-    const favCount      = document.getElementById("favCount");
     const searchInput   = document.getElementById("searchInput");
     const favFilterBtn  = document.getElementById("favFilterBtn");
     const tagsFilterBtn = document.getElementById("tagsFilterBtn");
+    const feedRefreshBtn = document.getElementById("feedRefreshBtn");
     const tagFilterBar = document.getElementById("tagFilterBar");
     const tagFilterPill = document.getElementById("tagFilterPill");
     const tagFilterClearBtn = document.getElementById("tagFilterClearBtn");
@@ -230,6 +230,13 @@
     const modalEditBtn    = document.getElementById("modalEditBtn");
     const modalRefreshBtn = document.getElementById("modalRefreshBtn");
     const modalFavBtn     = document.getElementById("modalFavBtn");
+    const modalFavUsersBtn = document.getElementById("modalFavUsersBtn");
+    const editStatus      = document.getElementById("editStatus");
+    const favUsersModal   = document.getElementById("favUsersModal");
+    const favUsersSubtitle = document.getElementById("favUsersSubtitle");
+    const favUsersCloseBtn = document.getElementById("favUsersCloseBtn");
+    const favUsersStatus  = document.getElementById("favUsersStatus");
+    const favUsersList    = document.getElementById("favUsersList");
     const modalReportBtn  = document.getElementById("modalReportBtn");
     const modalDeleteBtn  = document.getElementById("modalDeleteBtn");
 
@@ -643,7 +650,8 @@
         author,
         username,
         image: ((b && (b.image || b.image_url || b.thumbnail)) || "").trim() || FALLBACK_IMAGE,
-        favorite: favoritesSet.has(clean) || !!(b && b.favorite),
+        favorite: !!(b && (b.favorited_by_me ?? b.favorite)) || favoritesSet.has(clean),
+        favoriteCount: Number((b && (b.favorite_count ?? b.favoriteCount)) || 0),
         notes: (b && typeof (b.notes ?? b.description) === "string") ? (b.notes ?? b.description) : "",
         openCount: Math.max((b && Number(b.openCount ?? b.open_count)) || 0, Number(stats.openCount) || 0),
         lastOpenedAt: Math.max((b && Number(b.lastOpenedAt)) || 0, Number(stats.lastOpenedAt) || 0),
@@ -771,6 +779,231 @@
         if (activeBuildId && String(activeBuildId) === String(build.id)) renderDetail(build);
       } catch (err) {
         showToast(err.message || "Could not update like.", null, null, 3500, true);
+      }
+    }
+
+    // --- Content Safety Regex Filters (mirrors server validation) ---
+    const ZERO_WIDTH_RE = /[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
+    const USERNAME_FORMAT_RE = /^[a-zA-Z0-9_-]{3,32}$/;
+    const BLOCKED_SLUR_PATTERNS = [
+      /\bn[i1!|l]+g+[e3a4@]*r+s?\b/i,
+      /\bn[i1!|l]+g+a+s?\b/i,
+      /\bf[a4@]+g+[o0]*t+s?\b/i,
+      /\bf[a4@]+g+s?\b/i,
+      /\bk[i1!|]+k[e3]+s?\b/i,
+      /\bch[i1!|]+n+k+s?\b/i,
+      /\bg[o0]{2,}k+s?\b/i,
+      /\bsp[i1!|]+c+k?s?\b/i,
+      /\bw[e3]+tb[a4@]+ck+s?\b/i,
+      /\btr[a4@]+n+y+\b/i,
+      /\btr[a4@]+n+i+[e3]+s?\b/i,
+      /\br[e3]+t[a4@]+rd(?:ed|s)?\b/i,
+      /\bc[o0]{2,}n+s?\b/i,
+      /\bd[y1!|]+k[e3]+s?\b/i,
+      /\bn[a4@]+z[i1!|]+s?\b/i,
+      /\bh[i1!|]+tl[e3]+r+\b/i,
+      /\bkkk\b/i,
+    ];
+    const BLOCKED_PROFANITY_PATTERNS = [
+      /\bf+[\s._-]*u+[\s._-]*c+[\s._-]*k+(?:er|ers|ed|ing|s|head|face|wit|tard|off)?\b/i,
+      /\bmoth?e?r?[\s._-]*f+u+c+k+(?:er|ers|ing|ed|s)?\b/i,
+      /\bsh+[i1!|]+t+(?:ty|ter|ting|ted|s|head|hole|show|post|stain)?\b/i,
+      /\bb+[i1!|]+t+c+h+(?:es|ed|ing|y)?\b/i,
+      /\bc+u+n+t+s?\b/i,
+      /\b[a4@]+s+s+h+[o0]+l+[e3]+s?\b/i,
+      /\b[a4@]+s+s+(?:hat|wipe|face|clown|bag)?\b/i,
+      /\bd+[i1!|]+c+k+(?:s|head|bag|face|wad|weed)?\b/i,
+      /\bc+[o0]+c+k+(?:s|sucker|suckers|sucking|head)?\b/i,
+      /\bp+u+s+s+(?:y|ies)\b/i,
+      /\bsl+u+t+s?\b/i,
+      /\bwh+[o0]+r+[e3]+s?\b/i,
+      /\bb+[a4@]+s+t+[a4@]+r+d+s?\b/i,
+      /\bd+[a4@]+m+n+(?:ed|it)?\b/i,
+      /\bcr+[a4@]+p+(?:py|ped|ping|s)?\b/i,
+      /\bp+[i1!|]+s+s+(?:ed|es|ing|off)?\b/i,
+      /\bw+[a4@]+n+k+(?:er|ers|ing|s)?\b/i,
+      /\btw+[a4@]+t+s?\b/i,
+      /\bp+[e3]+n+[i1!|]+s+\b/i,
+      /\bv+[a4@]+g+[i1!|]+n+[a4@]+\b/i,
+      /\bp+[o0]+r+n+(?:o|ography|hub)?\b/i,
+      /\br+[a4@]+p+[e3]+(?:d|r|rs|s|ist|ists)?\b/i,
+      /\bkys\b/i,
+      /\bkill[\s._-]*yourself\b/i,
+      /\bneck[\s._-]*yourself\b/i,
+      /\bgo[\s._-]*die\b/i,
+      /\bputa(?:ng(?:ina)?)?\b/i,
+      /\bgago\b/i,
+      /\btangina\b/i,
+      /\bbobo\b/i,
+      /\btanga\b/i,
+      /\bulol\b/i,
+      /\btarantado\b/i,
+    ];
+    const COMPACT_SLUR_PATTERNS = [
+      /n[i1]+g+e*r/,
+      /n[i1]+g+a+/,
+      /f[a4]+g+o+t/,
+      /r[e3]+t[a4]+rd/,
+      /ch[i1]+nk/,
+      /w[e3]+tb[a4]+ck/,
+      /tr[a4]+nn[yi1]/,
+      /k[i1]+ll+yourself/,
+      /m[o0]+th[e3]*rfuck/,
+      /p[u]+t[a4]+ng[i1]+n[a4]+/,
+    ];
+    function normalizeForModeration(input) {
+      const cleaned = String(input || "")
+        .replace(ZERO_WIDTH_RE, "")
+        .normalize("NFKD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase();
+      const leet = cleaned
+        .replace(/[@4]/g, "a")
+        .replace(/3/g, "e")
+        .replace(/[1!|]/g, "i")
+        .replace(/0/g, "o")
+        .replace(/[$5]/g, "s")
+        .replace(/7/g, "t")
+        .replace(/8/g, "b");
+      const spaced = leet
+        .replace(/[_\-.]+/g, " ")
+        .replace(/(.)\1{2,}/g, "$1$1")
+        .replace(/\s+/g, " ")
+        .trim();
+      const compact = spaced.replace(/[^a-z]/g, "");
+      return { spaced, compact };
+    }
+    function containsOffensiveLanguage(input) {
+      if (!input) return false;
+      const { spaced, compact } = normalizeForModeration(input);
+      if (!spaced && !compact) return false;
+      for (const re of BLOCKED_SLUR_PATTERNS) { if (re.test(spaced)) return true; }
+      for (const re of BLOCKED_PROFANITY_PATTERNS) { if (re.test(spaced)) return true; }
+      for (const re of COMPACT_SLUR_PATTERNS) { if (re.test(compact)) return true; }
+      return false;
+    }
+    function validateUsernameLocal(username) {
+      if (!USERNAME_FORMAT_RE.test(username)) {
+        return "Username must be 3-32 characters (letters, numbers, _ or -).";
+      }
+      if (/^[_-]+$/.test(username)) {
+        return "Username must include at least one letter or number.";
+      }
+      if (containsOffensiveLanguage(username)) {
+        return "Username contains prohibited or offensive language.";
+      }
+      return null;
+    }
+    function validateNotesLocal(notes) {
+      if (notes.length > 500) return "Notes must be 500 characters or fewer.";
+      if (containsOffensiveLanguage(notes)) {
+        return "Notes contain prohibited or offensive language. Please keep descriptions respectful.";
+      }
+      return null;
+    }
+
+    async function toggleFavorite(buildId, showStarReveal = false) {
+      const build = findBuild(buildId);
+      if (!build) return;
+      const nextFav = !build.favorite;
+      if (currentUser) {
+        try {
+          const { ok, status, data } = await apiFetch(`/api/posts/${encodeURIComponent(build.id)}/favorite`, {
+            method: "POST",
+          });
+          if (status === 401) {
+            showToast("Sign in to save favorites to your account.");
+            openAuthModal();
+            return;
+          }
+          if (!ok) {
+            throw new Error((data && data.error) || `Failed to update favorite (${status})`);
+          }
+          build.favorite = typeof data.favorited === "boolean" ? data.favorited : nextFav;
+          if (typeof data.favorite_count === "number") build.favoriteCount = data.favorite_count;
+        } catch (err) {
+          showToast(err.message || "Could not update favorite.", null, null, 3500, true);
+          return;
+        }
+      } else {
+        build.favorite = nextFav;
+      }
+      if (build.favorite) favoritesSet.add(build.url);
+      else favoritesSet.delete(build.url);
+      saveFavoritesSet();
+      if (showStarReveal) {
+        clearTimeout(starShowTimer);
+        starShowId = build.id;
+        scheduleStarHide();
+      }
+      renderBuilds();
+      if (viewMode === "profile") renderProfile();
+      if (activeBuildId === build.id) renderDetail(build);
+      showToast(build.favorite ? "Added to favorites." : "Removed from favorites.");
+    }
+
+    function setFavUsersStatus(msg, isError = false) {
+      if (!favUsersStatus) return;
+      favUsersStatus.textContent = msg || "";
+      favUsersStatus.classList.toggle("error", !!isError);
+    }
+
+    function closeFavUsersModal() {
+      if (favUsersModal) closeDialog(favUsersModal);
+    }
+
+    async function openFavUsersModal(buildId) {
+      const build = findBuild(buildId);
+      if (!build || !favUsersModal || !favUsersList) return;
+      if (favUsersSubtitle) favUsersSubtitle.textContent = `Users who favorited "${build.title || "this build"}"`;
+      favUsersList.innerHTML = "";
+      setFavUsersStatus("Loading users…");
+      openDialog(favUsersModal, favUsersCloseBtn, modalFavUsersBtn);
+      try {
+        const { ok, status, data } = await apiFetch(`/api/posts/${encodeURIComponent(build.id)}/favorites`);
+        if (!ok) throw new Error((data && data.error) || `Could not load favorites (${status})`);
+        const users = Array.isArray(data.favorites) ? data.favorites : [];
+        if (typeof data.favorite_count === "number") build.favoriteCount = data.favorite_count;
+        setFavUsersStatus("");
+        if (!users.length) {
+          const empty = document.createElement("p");
+          empty.className = "admin-empty";
+          empty.textContent = "No signed-in users have favorited this build yet.";
+          favUsersList.appendChild(empty);
+          return;
+        }
+        const frag = document.createDocumentFragment();
+        for (const u of users) {
+          const row = document.createElement("div");
+          row.className = "fav-user-row";
+          const info = document.createElement("div");
+          info.className = "fav-user-info";
+          const av = document.createElement("div");
+          av.className = "fav-user-avatar";
+          av.setAttribute("aria-hidden", "true");
+          const uname = u.username || "user";
+          av.textContent = uname.charAt(0).toUpperCase();
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "fav-user-name";
+          btn.textContent = `@${uname}`;
+          btn.title = `View @${uname}'s profile`;
+          btn.addEventListener("click", () => {
+            closeFavUsersModal();
+            closeModal();
+            openUserProfile(uname);
+          });
+          info.append(av, btn);
+          const dateEl = document.createElement("span");
+          dateEl.className = "fav-user-date";
+          const ts = parseTimestampMs(u.favorited_at);
+          dateEl.textContent = Number.isNaN(ts) ? "" : formatDate(ts);
+          row.append(info, dateEl);
+          frag.appendChild(row);
+        }
+        favUsersList.appendChild(frag);
+      } catch (err) {
+        setFavUsersStatus(err.message || "Could not load favorites.", true);
       }
     }
 
@@ -1500,15 +1733,7 @@
       star.innerHTML = `<svg viewBox="0 0 24 24" fill="${build.favorite ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.9 5.9 6.5 0.9-4.7 4.6 1.1 6.5L12 17.8 6.2 20.9l1.1-6.5L2.6 9.8l6.5-0.9L12 3z"/></svg>`;
       star.addEventListener("click", (e) => {
         e.stopPropagation();
-        build.favorite = !build.favorite;
-        if (build.favorite) favoritesSet.add(build.url);
-        else favoritesSet.delete(build.url);
-        saveFavoritesSet();
-        clearTimeout(starShowTimer);
-        starShowId = build.id;
-        renderBuilds();
-        scheduleStarHide();
-        showToast(build.favorite ? "Added to favorites." : "Removed from favorites.");
+        toggleFavorite(build.id, true);
       });
 
       media.append(img, hit, star);
@@ -1572,7 +1797,7 @@
       const openBtn = document.createElement("button");
       openBtn.type = "button";
       openBtn.className = "btn-in";
-      openBtn.textContent = "Open Build";
+      openBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/></svg><span>Open Build</span>`;
       openBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         markOpened(build.id);
@@ -1626,9 +1851,6 @@
       });
 
       const visible = getVisibleBuilds();
-      const favTotal = builds.filter((b) => b.favorite).length;
-
-      favCount.textContent = String(favTotal);
 
       buildsGrid.innerHTML = "";
 
@@ -2671,6 +2893,13 @@
         setAuthStatus("Enter username and password.", true);
         return;
       }
+      if (authMode === "register") {
+        const usernameError = validateUsernameLocal(username);
+        if (usernameError) {
+          setAuthStatus(usernameError, true);
+          return;
+        }
+      }
       setAuthStatus(authMode === "register" ? "Creating account…" : "Signing in…");
       authSubmitBtn.disabled = true;
       try {
@@ -3019,6 +3248,20 @@
     });
 
     tagsFilterBtn.addEventListener("click", openTagFilterModal);
+    if (feedRefreshBtn) {
+      feedRefreshBtn.addEventListener("click", async () => {
+        if (feedRefreshBtn.disabled) return;
+        feedRefreshBtn.disabled = true;
+        feedRefreshBtn.classList.add("is-spinning");
+        try {
+          await loadPostsFromApi(currentPage);
+          showToast(buildsLoadError ? "Could not refresh feed." : "Feed refreshed.", null, null, 2200, !!buildsLoadError);
+        } finally {
+          feedRefreshBtn.classList.remove("is-spinning");
+          feedRefreshBtn.disabled = false;
+        }
+      });
+    }
     tagFilterCloseBtn.addEventListener("click", closeTagFilterModal);
     tagFilterModal.addEventListener("click", (e) => { if (e.target === tagFilterModal) closeTagFilterModal(); });
     if (tagSearchInput) {
@@ -3058,16 +3301,17 @@
       modalRefreshBtn.addEventListener("click", refreshActiveBuild);
     }
     modalFavBtn.addEventListener("click", () => {
-      const build = activeBuildId ? findBuild(activeBuildId) : null;
-      if (!build) return;
-      build.favorite = !build.favorite;
-      if (build.favorite) favoritesSet.add(build.url);
-      else favoritesSet.delete(build.url);
-      saveFavoritesSet();
-      renderDetail(build);
-      renderBuilds();
-      showToast(build.favorite ? "Added to favorites." : "Removed from favorites.");
+      if (!activeBuildId) return;
+      toggleFavorite(activeBuildId, false);
     });
+    if (modalFavUsersBtn) {
+      modalFavUsersBtn.addEventListener("click", () => {
+        if (!activeBuildId) return;
+        openFavUsersModal(activeBuildId);
+      });
+    }
+    if (favUsersCloseBtn) favUsersCloseBtn.addEventListener("click", closeFavUsersModal);
+    if (favUsersModal) favUsersModal.addEventListener("click", (e) => { if (e.target === favUsersModal) closeFavUsersModal(); });
     modalDeleteBtn.addEventListener("click", openDeleteConfirm);
     confirmCancelBtn.addEventListener("click", closeDeleteConfirm);
     confirmModal.addEventListener("click", (e) => { if (e.target === confirmModal) closeDeleteConfirm(); });
@@ -3087,6 +3331,19 @@
       const build = editingBuildId ? findBuild(editingBuildId) : null;
       if (!build) { closeEditModal(); return; }
       const nextNotes = editNotesInput.value.trim();
+      const notesError = validateNotesLocal(nextNotes);
+      if (notesError) {
+        if (editStatus) {
+          editStatus.textContent = notesError;
+          editStatus.classList.add("error");
+        }
+        showToast(notesError, null, null, 4000, true);
+        return;
+      }
+      if (editStatus) {
+        editStatus.textContent = "";
+        editStatus.classList.remove("error");
+      }
       const nextTags = sanitizeTags([...editSelectedTags]);
       try {
         const { ok, status, data } = await apiFetch(`/api/posts/${encodeURIComponent(build.id)}`, {

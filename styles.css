@@ -357,13 +357,9 @@
     }
     .fav-filter svg { width: 14px; height: 14px; }
     .fav-filter.active {
-      background: linear-gradient(to bottom, var(--accent-bright), var(--accent-dark));
+      background: var(--accent);
       color: #04140d; border-color: transparent;
-      box-shadow: 0 0 14px rgba(54, 215, 148, 0.25);
-    }
-    .fav-filter .fav-count {
-      font-family: 'Filson Pro', 'Arial Black', system-ui, sans-serif;
-      font-size: 0.68rem;
+      box-shadow: none;
     }
     .tag-filter-bar { display: flex; align-items: center; gap: 8px; flex: 1 1 100%; min-width: 0; }
     .tag-filter-bar[hidden] { display: none; }
@@ -1594,9 +1590,334 @@
       max-width: 170px;
     }
     .btn-compact {
-      padding: 8px 14px;
+      padding: 0 14px;
+      height: 36px;
       font-size: 0.72rem;
       white-space: nowrap;
+    }
+
+    /* ===== Flat solid controls, reduced gradients, no button glows ===== */
+    body {
+      background: var(--bg);
+      background-image: none;
+    }
+    .top-box h1 {
+      color: var(--accent);
+      text-shadow: none;
+    }
+    .top-box span.white {
+      text-shadow: none;
+    }
+    .top-box .bottom-line {
+      background: rgba(97, 253, 169, 0.25);
+      box-shadow: none;
+    }
+    .top-box .glow {
+      display: none;
+    }
+    .page::before, .page::after,
+    .modal-window::before, .modal-window::after {
+      filter: none;
+    }
+    .modal-window, .menu-dropdown {
+      box-shadow: var(--shadow-panel);
+    }
+
+    /* Solid fills & no glow on all buttons, tabs, tags, and pills */
+    .skip-link,
+    .add-btn,
+    .btn-primary,
+    .btn-secondary,
+    .btn-in,
+    .fav-filter.active,
+    .tag,
+    .tag-cat,
+    .tag-new-add,
+    .modal-icon-btn.primary,
+    .feed-tab.active,
+    .auth-tab.active {
+      background-image: none !important;
+      box-shadow: none !important;
+    }
+    .add-btn,
+    .btn-primary,
+    .btn-in,
+    .fav-filter.active,
+    .tag,
+    .tag-cat,
+    .tag-new-add,
+    .modal-icon-btn.primary,
+    .feed-tab.active,
+    .auth-tab.active {
+      background: var(--accent);
+      color: #0b161e;
+    }
+    .btn-secondary {
+      background: #143642;
+      color: var(--accent);
+    }
+    .btn-admin,
+    .btn-admin:hover {
+      background: rgba(255, 210, 63, 0.14) !important;
+      background-image: none !important;
+      color: #ffd23f;
+      border: 1px solid rgba(255, 210, 63, 0.45);
+      box-shadow: none !important;
+    }
+    .btn-admin:hover {
+      background: rgba(255, 210, 63, 0.22) !important;
+      border-color: rgba(255, 210, 63, 0.72);
+    }
+    .modal-icon-btn.outline.fav-on,
+    .fav-star.on,
+    .picker-chip.on,
+    .account-pill,
+    .btn-outline,
+    .btn-danger {
+      box-shadow: none !important;
+    }
+
+    /* Shared uniform icon + label button styling */
+    .btn-with-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      line-height: 1;
+    }
+    .btn-with-icon svg {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+      display: block;
+    }
+    .feed-tab {
+      gap: 6px;
+    }
+    .feed-tab svg {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+      display: block;
+    }
+    .btn-in {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 34px;
+      padding: 0 14px;
+      line-height: 1;
+    }
+    .btn-in svg {
+      width: 13px;
+      height: 13px;
+      flex-shrink: 0;
+      display: block;
+    }
+    .tag-filter-clear {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+    }
+    .tag-filter-clear svg {
+      width: 12px;
+      height: 12px;
+      flex-shrink: 0;
+      display: block;
+    }
+    .profile-email-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+    .profile-email-title svg {
+      width: 15px;
+      height: 15px;
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+    .stat-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .stat-item svg {
+      width: 13px;
+      height: 13px;
+      color: var(--accent);
+      flex-shrink: 0;
+    }
+
+    /* Uniform profile action buttons (identical height, padding, border, font, no glow) */
+    .profile-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .profile-actions button {
+      height: 36px;
+      min-height: 36px;
+      padding: 0 14px;
+      font-size: 0.72rem;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      line-height: 1;
+      border-width: 1px;
+      border-style: solid;
+      border-radius: 999px;
+      white-space: nowrap;
+      box-shadow: none !important;
+      background-image: none !important;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      box-sizing: border-box;
+    }
+    .profile-actions .btn-primary {
+      border-color: var(--accent);
+    }
+    .profile-actions .btn-secondary {
+      border-color: rgba(54, 215, 148, 0.35);
+    }
+    .profile-actions .btn-outline {
+      border-color: var(--accent-line);
+    }
+    .profile-actions .btn-admin {
+      border-color: rgba(255, 210, 63, 0.45);
+    }
+    .profile-actions .btn-danger {
+      border-color: var(--danger-line);
+    }
+
+    /* Perfectly centered profile avatar (override global italic slant) */
+    .profile-avatar {
+      width: 52px;
+      height: 52px;
+      padding: 0;
+      line-height: 1;
+      font-family: 'Montserrat', system-ui, sans-serif !important;
+      font-style: normal !important;
+      font-weight: 800;
+      font-size: 1.3rem;
+      letter-spacing: 0;
+      text-align: center;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--accent-soft);
+      border: 1.5px solid var(--accent);
+      color: var(--accent);
+      box-shadow: none !important;
+    }
+
+    /* Refresh button spin animation */
+    @keyframes mblSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    #feedRefreshBtn.is-spinning svg {
+      animation: mblSpin 0.65s linear infinite;
+    }
+    #feedRefreshBtn[disabled] {
+      opacity: 0.65;
+      cursor: wait;
+    }
+
+    /* Favorited-by users list */
+    .fav-users-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 10px;
+      max-height: 52vh;
+      overflow-y: auto;
+    }
+    .fav-user-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 12px;
+      background: var(--inset);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 10px;
+    }
+    .fav-user-info {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .fav-user-avatar {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-line);
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: 'Montserrat', system-ui, sans-serif !important;
+      font-style: normal !important;
+      font-weight: 800;
+      font-size: 0.78rem;
+      line-height: 1;
+      flex-shrink: 0;
+    }
+    .fav-user-name {
+      appearance: none;
+      background: transparent;
+      border: 0;
+      padding: 0;
+      margin: 0;
+      font: inherit;
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: var(--accent);
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .fav-user-name:hover,
+    .fav-user-name:focus-visible {
+      text-decoration: underline;
+      outline: none;
+    }
+    .fav-user-date {
+      font-size: 0.72rem;
+      color: var(--muted);
+      font-style: normal !important;
+      font-weight: 500;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    @media (max-width: 640px) {
+      .profile-actions {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        width: 100%;
+        gap: 8px;
+      }
+      .profile-actions button {
+        width: 100%;
+        min-width: 0;
+        padding: 0 10px;
+      }
+      .profile-actions button:last-child:nth-child(odd) {
+        grid-column: 1 / -1;
+      }
+      .fav-filter {
+        min-height: 36px;
+        height: 36px;
+        padding: 0 12px;
+      }
     }
 
 
