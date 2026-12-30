@@ -2321,12 +2321,15 @@ async function handleToggleLike(request: Request, env: Env, postIdStr: string): 
     return errorResponse("Invalid post ID.", 400);
   }
 
-  const post = await env.DB.prepare("SELECT id, status FROM posts WHERE id = ?")
+  const post = await env.DB.prepare("SELECT id, user_id, status FROM posts WHERE id = ?")
     .bind(postId)
-    .first<{ id: number; status: string }>();
+    .first<{ id: number; user_id: number; status: string }>();
 
   if (!post || post.status !== "active") {
     return errorResponse("Post not found.", 404);
+  }
+  if (post.user_id === user.id) {
+    return errorResponse("You cant like your own posts, silly! 🤪", 403);
   }
 
   const now = Math.floor(Date.now() / 1000);

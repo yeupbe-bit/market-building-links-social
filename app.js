@@ -230,13 +230,8 @@
     const modalEditBtn    = document.getElementById("modalEditBtn");
     const modalRefreshBtn = document.getElementById("modalRefreshBtn");
     const modalFavBtn     = document.getElementById("modalFavBtn");
-    const modalFavUsersBtn = document.getElementById("modalFavUsersBtn");
+    const modalFavCount   = document.getElementById("modalFavCount");
     const editStatus      = document.getElementById("editStatus");
-    const favUsersModal   = document.getElementById("favUsersModal");
-    const favUsersSubtitle = document.getElementById("favUsersSubtitle");
-    const favUsersCloseBtn = document.getElementById("favUsersCloseBtn");
-    const favUsersStatus  = document.getElementById("favUsersStatus");
-    const favUsersList    = document.getElementById("favUsersList");
     const modalReportBtn  = document.getElementById("modalReportBtn");
     const modalDeleteBtn  = document.getElementById("modalDeleteBtn");
 
@@ -755,6 +750,10 @@
     async function toggleLike(buildId) {
       const build = findBuild(buildId);
       if (!build) return;
+      if (currentUser && build.userId != null && Number(build.userId) === Number(currentUser.id)) {
+        showToast("You cant like your own posts, silly! 🤪", null, null, 3500);
+        return;
+      }
       try {
         const { ok, status, data } = await apiFetch(`/api/posts/${encodeURIComponent(build.id)}/like`, {
           method: "POST",
@@ -940,71 +939,6 @@
       if (viewMode === "profile") renderProfile();
       if (activeBuildId === build.id) renderDetail(build);
       showToast(build.favorite ? "Added to favorites." : "Removed from favorites.");
-    }
-
-    function setFavUsersStatus(msg, isError = false) {
-      if (!favUsersStatus) return;
-      favUsersStatus.textContent = msg || "";
-      favUsersStatus.classList.toggle("error", !!isError);
-    }
-
-    function closeFavUsersModal() {
-      if (favUsersModal) closeDialog(favUsersModal);
-    }
-
-    async function openFavUsersModal(buildId) {
-      const build = findBuild(buildId);
-      if (!build || !favUsersModal || !favUsersList) return;
-      if (favUsersSubtitle) favUsersSubtitle.textContent = `Users who favorited "${build.title || "this build"}"`;
-      favUsersList.innerHTML = "";
-      setFavUsersStatus("Loading users…");
-      openDialog(favUsersModal, favUsersCloseBtn, modalFavUsersBtn);
-      try {
-        const { ok, status, data } = await apiFetch(`/api/posts/${encodeURIComponent(build.id)}/favorites`);
-        if (!ok) throw new Error((data && data.error) || `Could not load favorites (${status})`);
-        const users = Array.isArray(data.favorites) ? data.favorites : [];
-        if (typeof data.favorite_count === "number") build.favoriteCount = data.favorite_count;
-        setFavUsersStatus("");
-        if (!users.length) {
-          const empty = document.createElement("p");
-          empty.className = "admin-empty";
-          empty.textContent = "No signed-in users have favorited this build yet.";
-          favUsersList.appendChild(empty);
-          return;
-        }
-        const frag = document.createDocumentFragment();
-        for (const u of users) {
-          const row = document.createElement("div");
-          row.className = "fav-user-row";
-          const info = document.createElement("div");
-          info.className = "fav-user-info";
-          const av = document.createElement("div");
-          av.className = "fav-user-avatar";
-          av.setAttribute("aria-hidden", "true");
-          const uname = u.username || "user";
-          av.textContent = uname.charAt(0).toUpperCase();
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "fav-user-name";
-          btn.textContent = `@${uname}`;
-          btn.title = `View @${uname}'s profile`;
-          btn.addEventListener("click", () => {
-            closeFavUsersModal();
-            closeModal();
-            openUserProfile(uname);
-          });
-          info.append(av, btn);
-          const dateEl = document.createElement("span");
-          dateEl.className = "fav-user-date";
-          const ts = parseTimestampMs(u.favorited_at);
-          dateEl.textContent = Number.isNaN(ts) ? "" : formatDate(ts);
-          row.append(info, dateEl);
-          frag.appendChild(row);
-        }
-        favUsersList.appendChild(frag);
-      } catch (err) {
-        setFavUsersStatus(err.message || "Could not load favorites.", true);
-      }
     }
 
     /* Sort + filter */
@@ -1522,11 +1456,13 @@
       const id = build.url.replace(/\/$/, "").split("/").pop();
       modalUrlText.textContent = id;
       modalUrlChip.title = build.url;
-      const favLabel = build.favorite ? "Remove from favorites" : "Add to favorites";
+      const favTotal = Number(build.favoriteCount || 0);
+      const favLabel = build.favorite ? `Remove from favorites (${favTotal})` : `Add to favorites (${favTotal})`;
       modalFavBtn.classList.toggle("fav-on", !!build.favorite);
       modalFavBtn.setAttribute("aria-pressed", build.favorite ? "true" : "false");
       modalFavBtn.setAttribute("aria-label", favLabel);
-      modalFavBtn.title = favLabel;
+      modalFavBtn.title = build.favorite ? "Remove from favorites" : "Add to favorites";
+      if (modalFavCount) modalFavCount.textContent = String(favTotal);
 
       const likeCount = Number(build.likesCount || 0);
       modalLikeBtn.classList.toggle("liked", !!build.liked);
@@ -3304,14 +3240,6 @@
       if (!activeBuildId) return;
       toggleFavorite(activeBuildId, false);
     });
-    if (modalFavUsersBtn) {
-      modalFavUsersBtn.addEventListener("click", () => {
-        if (!activeBuildId) return;
-        openFavUsersModal(activeBuildId);
-      });
-    }
-    if (favUsersCloseBtn) favUsersCloseBtn.addEventListener("click", closeFavUsersModal);
-    if (favUsersModal) favUsersModal.addEventListener("click", (e) => { if (e.target === favUsersModal) closeFavUsersModal(); });
     modalDeleteBtn.addEventListener("click", openDeleteConfirm);
     confirmCancelBtn.addEventListener("click", closeDeleteConfirm);
     confirmModal.addEventListener("click", (e) => { if (e.target === confirmModal) closeDeleteConfirm(); });

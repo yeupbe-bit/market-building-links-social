@@ -1918,6 +1918,40 @@
         height: 36px;
         padding: 0 12px;
       }
+      .fav-filter.icon-only {
+        width: 36px;
+        height: 36px;
+        padding: 0;
+      }
+    }
+
+    /* Icon-only toolbar buttons: Favorites & Tags left, Refresh right */
+    .fav-filter.icon-only {
+      width: 36px;
+      height: 36px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .fav-filter.icon-only svg {
+      width: 16px;
+      height: 16px;
+      display: block;
+    }
+    #feedRefreshBtn {
+      margin-left: auto;
+    }
+
+    /* Favorite counter pill matching the like button */
+    .modal-fav-btn.fav-on {
+      background: rgba(54, 215, 148, 0.16);
+      border-color: rgba(54, 215, 148, 0.55);
+      color: var(--accent);
+    }
+    .modal-fav-btn.fav-on svg {
+      fill: currentColor;
     }
 
 
