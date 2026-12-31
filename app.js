@@ -237,11 +237,26 @@
 
     const confirmModal     = document.getElementById("confirmModal");
     const confirmText      = document.getElementById("confirmText");
+    const confirmNoteWrap  = document.getElementById("confirmNoteWrap");
+    const confirmNoteLabel = document.getElementById("confirmNoteLabel");
+    const confirmNoteInput = document.getElementById("confirmNoteInput");
     const confirmBanAuthorWrap = document.getElementById("confirmBanAuthorWrap");
     const confirmBanAuthorCheckbox = document.getElementById("confirmBanAuthorCheckbox");
     const confirmBanAuthorLabel = document.getElementById("confirmBanAuthorLabel");
     const confirmCancelBtn = document.getElementById("confirmCancelBtn");
     const confirmOkBtn     = document.getElementById("confirmOkBtn");
+
+    const banModal           = document.getElementById("banModal");
+    const banCloseBtn        = document.getElementById("banCloseBtn");
+    const banTargetText      = document.getElementById("banTargetText");
+    const banForm            = document.getElementById("banForm");
+    const banDurationSelect  = document.getElementById("banDurationSelect");
+    const banCustomHoursWrap = document.getElementById("banCustomHoursWrap");
+    const banCustomHoursInput = document.getElementById("banCustomHoursInput");
+    const banReasonInput     = document.getElementById("banReasonInput");
+    const banStatus          = document.getElementById("banStatus");
+    const banCancelBtn       = document.getElementById("banCancelBtn");
+    const banSubmitBtn       = document.getElementById("banSubmitBtn");
 
     const addModal      = document.getElementById("addModal");
     const addCloseBtn   = document.getElementById("addCloseBtn");
@@ -1614,10 +1629,20 @@
 
     const confirmTitle = document.getElementById("confirmTitle");
     let confirmAction = null;
-    function openConfirm({ title, text, okLabel, opener, banAuthorName, onConfirm }) {
+    function openConfirm({ title, text, okLabel, opener, banAuthorName, noteLabel, notePlaceholder, onConfirm }) {
       confirmTitle.textContent = title;
       confirmText.textContent = text;
       confirmOkBtn.textContent = okLabel;
+      if (confirmNoteWrap && confirmNoteInput) {
+        confirmNoteInput.value = "";
+        if (noteLabel) {
+          if (confirmNoteLabel) confirmNoteLabel.textContent = noteLabel;
+          confirmNoteInput.placeholder = notePlaceholder || "Add an optional note for the user…";
+          confirmNoteWrap.hidden = false;
+        } else {
+          confirmNoteWrap.hidden = true;
+        }
+      }
       const cleanAuthor = normalizeBuildAuthorName(banAuthorName);
       if (confirmBanAuthorWrap && confirmBanAuthorCheckbox && confirmBanAuthorLabel) {
         confirmBanAuthorCheckbox.checked = false;
@@ -1628,7 +1653,11 @@
           confirmBanAuthorWrap.hidden = true;
         }
       }
-      confirmAction = () => onConfirm({ banBuildAuthor: Boolean(confirmBanAuthorCheckbox && !confirmBanAuthorWrap.hidden && confirmBanAuthorCheckbox.checked) });
+      confirmAction = () =>
+        onConfirm({
+          banBuildAuthor: Boolean(confirmBanAuthorCheckbox && !confirmBanAuthorWrap.hidden && confirmBanAuthorCheckbox.checked),
+          notes: confirmNoteWrap && !confirmNoteWrap.hidden && confirmNoteInput ? confirmNoteInput.value.trim().slice(0, 500) : "",
+        });
       openDialog(confirmModal, confirmCancelBtn, opener);
     }
     function openDeleteConfirm() {
@@ -2473,13 +2502,21 @@
         }
         if (ok && data && data.user) {
           currentUser = data.user;
+          if (typeof setUnreadNotificationCount === "function") {
+            setUnreadNotificationCount(data.unread_notifications ?? 0);
+          }
         } else if (ok && data && data.id && data.username) {
           currentUser = data;
+          if (typeof setUnreadNotificationCount === "function") {
+            setUnreadNotificationCount(data.unread_notifications ?? 0);
+          }
         } else {
           currentUser = null;
+          if (typeof resetNotificationState === "function") resetNotificationState();
         }
       } catch {
         currentUser = null;
+        if (typeof resetNotificationState === "function") resetNotificationState();
       }
       updateAuthUi();
       if (isAdminUser() && (window.location.pathname === "/admin" || window.location.hash === "#admin")) {
@@ -2550,9 +2587,11 @@
         showToast(msg);
         await loadAdminData();
         await loadPostsFromApi(currentPage);
+        return true;
       } catch (err) {
         setAdminStatus(err.message || "Admin action failed.", true);
         showToast(err.message || "Admin action failed.", null, null, 4000, true);
+        return false;
       }
     }
     function buildFromAdminReport(item) {
@@ -2588,6 +2627,33 @@
       }
       openModal(build, opener);
     }
+    let banTargetContext = null;
+    function setBanStatus(text, isError = false) {
+      if (!banStatus) return;
+      banStatus.textContent = text;
+      banStatus.classList.toggle("error", isError);
+    }
+    function openBanUserModal({ targetUserId, username, postId = null, reportId = null, opener = null }) {
+      if (!banModal || targetUserId == null) return;
+      banTargetContext = { targetUserId, username: username || `User #${targetUserId}`, postId, reportId };
+      if (banTargetText) {
+        banTargetText.textContent = username
+          ? `Suspend or permanently ban @${username}`
+          : `Suspend or permanently ban user #${targetUserId}`;
+      }
+      if (banDurationSelect) banDurationSelect.value = "24";
+      if (banCustomHoursWrap) banCustomHoursWrap.hidden = true;
+      if (banCustomHoursInput) banCustomHoursInput.value = "";
+      if (banReasonInput) banReasonInput.value = "";
+      setBanStatus("");
+      openDialog(banModal, banReasonInput || banDurationSelect || banCloseBtn, opener);
+    }
+    function closeBanModal() {
+      if (!banModal) return;
+      closeDialog(banModal);
+      banTargetContext = null;
+    }
+
     function confirmRemoveReportedPost(item, opener, reportId) {
       const buildAuthor = normalizeBuildAuthorName(item.post_author_name);
       const alreadyBanned = Boolean(item.post_build_author_banned);
@@ -2597,12 +2663,17 @@
         okLabel: "Remove Post",
         opener,
         banAuthorName: alreadyBanned ? "" : buildAuthor,
-        onConfirm: ({ banBuildAuthor }) => {
+        noteLabel: "Removal note to user (optional)",
+        notePlaceholder: "Explain why this build was removed (sent as a notification)…",
+        onConfirm: ({ banBuildAuthor, notes }) => {
           const payload = {
             action: "remove",
             post_id: item.post_id,
             report_id: reportId ?? null,
           };
+          if (notes) {
+            payload.notes = notes;
+          }
           if (banBuildAuthor && buildAuthor) {
             payload.ban_build_author = true;
             payload.author_name = buildAuthor;
@@ -2776,7 +2847,13 @@
             if (rep.post_author_banned) {
               adminAction({ action: "unban_user", target_user_id: rep.post_author_id, post_id: rep.post_id, report_id: rep.id }, "User unbanned.");
             } else {
-              adminAction({ action: "ban_user", target_user_id: rep.post_author_id, post_id: rep.post_id, report_id: rep.id }, "User banned.");
+              openBanUserModal({
+                targetUserId: rep.post_author_id,
+                username: rep.post_author_username,
+                postId: rep.post_id,
+                reportId: rep.id,
+                opener: userBtn,
+              });
             }
           });
           acts.appendChild(userBtn);
@@ -2879,7 +2956,14 @@
           title.textContent = `@${u.username}`;
           const meta = document.createElement("p");
           meta.className = "admin-item-meta";
-          meta.textContent = u.banned_at ? `Banned ${formatDate(parseTimestampMs(u.banned_at))}` : "Banned";
+          const expiryLabel = u.ban_expires_at != null
+            ? `Temporary · expires ${formatDateTime(parseTimestampMs(u.ban_expires_at))}`
+            : "Permanent";
+          meta.textContent = [
+            expiryLabel,
+            u.ban_reason ? `Reason: ${u.ban_reason}` : "",
+            u.banned_at ? `Banned ${formatDate(parseTimestampMs(u.banned_at))}` : "",
+          ].filter(Boolean).join(" · ");
           info.append(title, meta);
           head.appendChild(info);
 
@@ -2951,6 +3035,55 @@
     dialogClosers.set(authModal, closeAuthModal);
     dialogClosers.set(reportModal, closeReportModal);
     dialogClosers.set(adminModal, closeAdminModal);
+    if (banModal) dialogClosers.set(banModal, closeBanModal);
+    if (banCloseBtn) banCloseBtn.addEventListener("click", closeBanModal);
+    if (banCancelBtn) banCancelBtn.addEventListener("click", closeBanModal);
+    if (banModal) banModal.addEventListener("click", (e) => { if (e.target === banModal) closeBanModal(); });
+    if (banDurationSelect) {
+      banDurationSelect.addEventListener("change", () => {
+        if (banCustomHoursWrap) {
+          banCustomHoursWrap.hidden = banDurationSelect.value !== "custom";
+        }
+      });
+    }
+    if (banForm) {
+      banForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!banTargetContext) return;
+        const durationChoice = banDurationSelect ? banDurationSelect.value : "24";
+        let banDurationHours = 0;
+        if (durationChoice === "custom") {
+          const parsed = Number(banCustomHoursInput ? banCustomHoursInput.value : "");
+          if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 87600) {
+            setBanStatus("Enter a valid duration between 1 and 87600 hours.", true);
+            return;
+          }
+          banDurationHours = parsed;
+        } else {
+          banDurationHours = Number(durationChoice) || 0;
+        }
+        const notes = banReasonInput ? banReasonInput.value.trim().slice(0, 500) : "";
+        const payload = {
+          action: "ban_user",
+          target_user_id: banTargetContext.targetUserId,
+          post_id: banTargetContext.postId ?? null,
+          report_id: banTargetContext.reportId ?? null,
+          ban_duration_hours: banDurationHours,
+        };
+        if (notes) payload.notes = notes;
+        const label = banDurationHours > 0
+          ? `Suspended @${banTargetContext.username} for ${banDurationHours}h.`
+          : `Permanently banned @${banTargetContext.username}.`;
+        setBanStatus("Applying ban…");
+        if (banSubmitBtn) banSubmitBtn.disabled = true;
+        try {
+          await adminAction(payload, label);
+          closeBanModal();
+        } finally {
+          if (banSubmitBtn) banSubmitBtn.disabled = false;
+        }
+      });
+    }
 
     accountBtn.addEventListener("click", () => openAuthModal());
     authCloseBtn.addEventListener("click", closeAuthModal);
@@ -3004,6 +3137,9 @@
         if (typeof data.email_configured === "boolean") emailConfigured = data.email_configured;
         if (data.token) setAuthToken(data.token);
         currentUser = data.user || { username, role: data.role || "user" };
+        if (typeof setUnreadNotificationCount === "function") {
+          setUnreadNotificationCount(data.unread_notifications ?? 0);
+        }
         updateAuthUi();
         authPassword.value = "";
         if (authEmail) authEmail.value = "";
@@ -3603,6 +3739,7 @@
           return;
         }
         if (menuBackdrop.classList.contains("open")) { closeMenu(); menuBtn.focus(); return; }
+        if (typeof isNotifPanelOpen === "function" && isNotifPanelOpen()) { closeNotifPanel(); if (notifBtn) notifBtn.focus(); return; }
         return;
       }
       if (e.key === "Tab" && dialogStack.length) {
@@ -3621,7 +3758,8 @@
       const anyModalOpen = modal.classList.contains("open") || addModal.classList.contains("open")
         || editModal.classList.contains("open") || ioModal.classList.contains("open")
         || tagFilterModal.classList.contains("open") || authModal.classList.contains("open")
-        || reportModal.classList.contains("open") || adminModal.classList.contains("open");
+        || reportModal.classList.contains("open") || adminModal.classList.contains("open")
+        || (banModal && banModal.classList.contains("open"));
       if (anyModalOpen) return;
       if (e.key === "/") {
         e.preventDefault();
@@ -3682,25 +3820,304 @@
       }, SUBMIT_COOLDOWN_MS);
     }, true);
 
-    /* Header notification button & unread badge (UI shell; backend delivery deferred) */
+    /* Header notification button, unread badge & popover */
     const notifBtn = document.getElementById("notifBtn");
     const notifBadge = document.getElementById("notifBadge");
+    const notifBackdrop = document.getElementById("notifBackdrop");
+    const notifDropdown = document.getElementById("notifDropdown");
+    const notifStatus = document.getElementById("notifStatus");
+    const notifList = document.getElementById("notifList");
+    const notifMarkAllBtn = document.getElementById("notifMarkAllBtn");
+    const notifFooter = document.getElementById("notifFooter");
+    const notifLoadMoreBtn = document.getElementById("notifLoadMoreBtn");
+
+    let notifUnreadCount = 0;
+    let notifItems = [];
+    let notifHasMore = false;
+    let notifNextBeforeId = null;
+    let notifLoading = false;
+
+    function setNotifStatus(text, isError = false) {
+      if (!notifStatus) return;
+      const msg = String(text || "").trim();
+      notifStatus.textContent = msg;
+      notifStatus.classList.toggle("error", Boolean(isError));
+      notifStatus.hidden = !msg;
+    }
+
     function setUnreadNotificationCount(count) {
-      if (!notifBadge) return;
-      const n = Math.max(0, Number(count) || 0);
-      if (n > 0) {
-        notifBadge.textContent = n > 99 ? "99+" : String(n);
-        notifBadge.hidden = false;
-      } else {
-        notifBadge.textContent = "0";
-        notifBadge.hidden = true;
+      const n = Math.max(0, Math.trunc(Number(count) || 0));
+      notifUnreadCount = n;
+      if (notifBadge) {
+        if (n > 0) {
+          notifBadge.textContent = n > 99 ? "99+" : String(n);
+          notifBadge.hidden = false;
+        } else {
+          notifBadge.textContent = "0";
+          notifBadge.hidden = true;
+        }
+      }
+      if (notifMarkAllBtn) {
+        notifMarkAllBtn.hidden = !currentUser;
+        notifMarkAllBtn.disabled = n === 0 || notifLoading;
       }
     }
+
+    function isNotifPanelOpen() {
+      return Boolean(notifDropdown && notifDropdown.classList.contains("open"));
+    }
+
+    function closeNotifPanel() {
+      if (notifBackdrop) notifBackdrop.classList.remove("open");
+      if (notifDropdown) notifDropdown.classList.remove("open");
+      if (notifBtn) notifBtn.setAttribute("aria-expanded", "false");
+    }
+
+    function resetNotificationState() {
+      notifItems = [];
+      notifHasMore = false;
+      notifNextBeforeId = null;
+      notifLoading = false;
+      setUnreadNotificationCount(0);
+      setNotifStatus("");
+      closeNotifPanel();
+      if (notifList) notifList.innerHTML = "";
+      if (notifFooter) notifFooter.hidden = true;
+    }
+
+    function formatNotifTypeLabel(type) {
+      if (type === "post_removed") return "Post Removed";
+      if (type === "user_banned") return "Suspension / Ban";
+      if (type === "user_unbanned") return "Ban Lifted";
+      return "Notice";
+    }
+
+    function renderNotifications() {
+      if (!notifList) return;
+      notifList.innerHTML = "";
+
+      if (!currentUser) {
+        const wrap = document.createElement("div");
+        wrap.className = "notif-empty-cta";
+        const p = document.createElement("p");
+        p.className = "notif-empty";
+        p.style.padding = "4px 0 0";
+        p.textContent = "Sign in to view post-removal notes and account notices.";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn-primary";
+        btn.textContent = "Sign In";
+        btn.addEventListener("click", () => {
+          closeNotifPanel();
+          openAuthModal("login");
+        });
+        wrap.append(p, btn);
+        notifList.appendChild(wrap);
+        if (notifMarkAllBtn) notifMarkAllBtn.hidden = true;
+        if (notifFooter) notifFooter.hidden = true;
+        return;
+      }
+
+      if (notifMarkAllBtn) {
+        notifMarkAllBtn.hidden = false;
+        notifMarkAllBtn.disabled = notifUnreadCount === 0 || notifLoading;
+      }
+
+      if (!notifItems.length) {
+        const empty = document.createElement("p");
+        empty.className = "notif-empty";
+        empty.textContent = notifLoading ? "Loading notifications…" : "You're all caught up. No notifications yet.";
+        notifList.appendChild(empty);
+        if (notifFooter) notifFooter.hidden = true;
+        return;
+      }
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      for (const item of notifItems) {
+        const card = document.createElement("article");
+        card.className = `notif-item${item.is_read ? "" : " unread"}`;
+
+        const top = document.createElement("div");
+        top.className = "notif-item-top";
+        const pill = document.createElement("span");
+        pill.className = `notif-type-pill ${item.type || "notice"}`;
+        pill.textContent = formatNotifTypeLabel(item.type);
+        top.appendChild(pill);
+        if (!item.is_read) {
+          const dot = document.createElement("span");
+          dot.className = "notif-unread-dot";
+          dot.setAttribute("aria-label", "Unread");
+          top.appendChild(dot);
+        }
+
+        const title = document.createElement("p");
+        title.className = "notif-item-title";
+        title.textContent = item.title || "Notification";
+
+        card.append(top, title);
+
+        if (item.message) {
+          const msg = document.createElement("p");
+          msg.className = "notif-item-msg";
+          msg.textContent = item.message;
+          card.appendChild(msg);
+        }
+
+        if (item.type === "user_banned") {
+          const expiry = document.createElement("p");
+          expiry.className = "notif-item-expiry";
+          if (item.ban_expires_at != null) {
+            const expMs = parseTimestampMs(item.ban_expires_at);
+            const expired = Number(item.ban_expires_at) <= nowSec;
+            expiry.textContent = expired
+              ? `Temporary ban ended: ${formatDateTime(expMs)}`
+              : `Temporary ban expires: ${formatDateTime(expMs)}`;
+          } else {
+            expiry.textContent = "Duration: Permanent";
+          }
+          card.appendChild(expiry);
+        }
+
+        const foot = document.createElement("div");
+        foot.className = "notif-item-foot";
+        const time = document.createElement("span");
+        time.className = "notif-item-time";
+        time.textContent = item.created_at ? formatDateTime(parseTimestampMs(item.created_at)) : "";
+        foot.appendChild(time);
+
+        if (!item.is_read) {
+          const readBtn = document.createElement("button");
+          readBtn.type = "button";
+          readBtn.className = "notif-item-read-btn";
+          readBtn.textContent = "Mark read";
+          readBtn.addEventListener("click", () => markNotificationRead(item.id, readBtn));
+          foot.appendChild(readBtn);
+        }
+
+        card.appendChild(foot);
+        notifList.appendChild(card);
+      }
+
+      if (notifFooter && notifLoadMoreBtn) {
+        notifFooter.hidden = !notifHasMore;
+        notifLoadMoreBtn.disabled = notifLoading;
+      }
+    }
+
+    async function fetchNotifications({ append = false } = {}) {
+      if (!currentUser || notifLoading) return;
+      notifLoading = true;
+      setNotifStatus(append ? "Loading older notifications…" : "Loading…");
+      renderNotifications();
+      try {
+        const params = new URLSearchParams({ limit: "20" });
+        if (append && notifNextBeforeId != null) {
+          params.set("before_id", String(notifNextBeforeId));
+        }
+        const { ok, status, data } = await apiFetch(`/api/notifications?${params.toString()}`);
+        if (status === 401) {
+          resetNotificationState();
+          return;
+        }
+        if (!ok) {
+          throw new Error(data.error || `Failed to load notifications (${status})`);
+        }
+        const incoming = Array.isArray(data.notifications) ? data.notifications : [];
+        notifItems = append ? notifItems.concat(incoming) : incoming;
+        notifHasMore = Boolean(data.has_more);
+        notifNextBeforeId = data.next_before_id != null ? Number(data.next_before_id) : null;
+        if (data.unread_count != null) {
+          setUnreadNotificationCount(data.unread_count);
+        }
+        setNotifStatus("");
+      } catch (err) {
+        setNotifStatus(err.message || "Could not load notifications.", true);
+      } finally {
+        notifLoading = false;
+        renderNotifications();
+      }
+    }
+
+    async function markNotificationRead(id, btn) {
+      const target = notifItems.find((n) => n.id === id);
+      if (!target || target.is_read) return;
+      if (btn) btn.disabled = true;
+      target.is_read = true;
+      setUnreadNotificationCount(Math.max(0, notifUnreadCount - 1));
+      renderNotifications();
+      try {
+        const { ok, status, data } = await apiFetch(`/api/notifications/${encodeURIComponent(id)}/read`, {
+          method: "POST",
+        });
+        if (!ok) throw new Error(data.error || `Request failed (${status})`);
+        if (data && data.unread_count != null) {
+          setUnreadNotificationCount(data.unread_count);
+        }
+      } catch (err) {
+        target.is_read = false;
+        setUnreadNotificationCount(notifUnreadCount + 1);
+        setNotifStatus(err.message || "Could not mark notification as read.", true);
+        renderNotifications();
+      }
+    }
+
+    async function markAllNotificationsRead() {
+      if (!currentUser || notifUnreadCount === 0) return;
+      if (notifMarkAllBtn) notifMarkAllBtn.disabled = true;
+      try {
+        const { ok, status, data } = await apiFetch("/api/notifications/read-all", {
+          method: "POST",
+        });
+        if (!ok) throw new Error(data.error || `Request failed (${status})`);
+        for (const item of notifItems) {
+          item.is_read = true;
+        }
+        setUnreadNotificationCount(0);
+        setNotifStatus("");
+        renderNotifications();
+      } catch (err) {
+        setNotifStatus(err.message || "Could not mark all as read.", true);
+        if (notifMarkAllBtn) notifMarkAllBtn.disabled = notifUnreadCount === 0;
+      }
+    }
+
+    async function pollUnreadNotifications() {
+      if (!currentUser || document.hidden) return;
+      try {
+        const { ok, status, data } = await apiFetch("/api/notifications/unread-count");
+        if (status === 401) {
+          resetNotificationState();
+          return;
+        }
+        if (ok && data && data.unread_count != null) {
+          setUnreadNotificationCount(data.unread_count);
+        }
+      } catch {}
+    }
+
+    function openNotifPanel() {
+      closeMenu();
+      if (notifBackdrop) notifBackdrop.classList.add("open");
+      if (notifDropdown) notifDropdown.classList.add("open");
+      if (notifBtn) notifBtn.setAttribute("aria-expanded", "true");
+      renderNotifications();
+      if (currentUser) fetchNotifications({ append: false });
+    }
+
     if (notifBtn) {
-      notifBtn.addEventListener("click", () => {
-        showToast("Notifications coming soon.", "info");
+      notifBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (isNotifPanelOpen()) closeNotifPanel();
+        else openNotifPanel();
       });
     }
+    if (notifBackdrop) notifBackdrop.addEventListener("click", closeNotifPanel);
+    if (notifMarkAllBtn) notifMarkAllBtn.addEventListener("click", markAllNotificationsRead);
+    if (notifLoadMoreBtn) notifLoadMoreBtn.addEventListener("click", () => fetchNotifications({ append: true }));
+
+    // Low-frequency (5 min) unread count polling; pauses automatically when tab is hidden
+    registerPollingTask(pollUnreadNotifications, 5 * 60 * 1000);
+
     window.setUnreadNotificationCount = setUnreadNotificationCount;
     window.registerPollingTask = registerPollingTask;
 

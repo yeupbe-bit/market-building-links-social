@@ -83,14 +83,28 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
         </svg>
         <span id="accountLabel">Sign In</span>
       </button>
-      <button id="notifBtn" type="button" class="icon-btn notif-btn" aria-label="Notifications" title="Notifications">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
-             stroke-linecap="round" stroke-linejoin="round">
-          <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
-          <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
-        </svg>
-        <span id="notifBadge" class="notif-badge" aria-live="polite" hidden>0</span>
-      </button>
+      <div class="notif-anchor" id="notifAnchor">
+        <button id="notifBtn" type="button" class="icon-btn notif-btn" aria-label="Notifications" aria-haspopup="true" aria-expanded="false" title="Notifications">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+               stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
+            <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+          </svg>
+          <span id="notifBadge" class="notif-badge" aria-live="polite" hidden>0</span>
+        </button>
+        <div id="notifBackdrop" class="menu-backdrop"></div>
+        <div id="notifDropdown" class="notif-dropdown" role="region" aria-label="Notifications">
+          <div class="notif-head">
+            <span class="notif-head-title">Notifications</span>
+            <button id="notifMarkAllBtn" type="button" class="notif-mark-all" hidden>Mark all read</button>
+          </div>
+          <div id="notifStatus" class="notif-status" role="status" aria-live="polite" hidden></div>
+          <div id="notifList" class="notif-list"></div>
+          <div id="notifFooter" class="notif-footer" hidden>
+            <button id="notifLoadMoreBtn" type="button" class="btn-outline notif-load-more">Load older</button>
+          </div>
+        </div>
+      </div>
       <button id="addBuildBtn" class="add-btn" aria-label="Add Build" title="Add Build (N)">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8"
              stroke-linecap="round" stroke-linejoin="round">
@@ -364,6 +378,10 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
             <h2 id="confirmTitle">Delete this build?</h2>
             <p id="confirmText" class="modal-author">This build will be removed from the community hub.</p>
           </div>
+        </div>
+        <div id="confirmNoteWrap" class="confirm-note-wrap" hidden>
+          <label id="confirmNoteLabel" class="field-label" for="confirmNoteInput">Note to user (optional)</label>
+          <textarea id="confirmNoteInput" class="text-input notes" maxlength="500" placeholder="Explain why this build was removed…"></textarea>
         </div>
         <label id="confirmBanAuthorWrap" class="confirm-option" hidden>
           <input id="confirmBanAuthorCheckbox" type="checkbox">
@@ -686,6 +704,50 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
         <div id="adminQuarantinePane" class="admin-list"></div>
         <div id="adminReportsPane" class="admin-list" hidden></div>
         <div id="adminBansPane" class="admin-list" hidden></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Ban user modal -->
+  <div id="banModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="banModalTitle">
+    <div class="modal-window small">
+      <div class="modal-content">
+        <div class="modal-header">
+          <div>
+            <h2 id="banModalTitle">Ban User</h2>
+            <p id="banTargetText" class="modal-author">Suspend or permanently ban this account</p>
+          </div>
+          <button id="banCloseBtn" type="button" class="modal-close" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg></button>
+        </div>
+        <form id="banForm">
+          <label class="field-label" for="banDurationSelect">Duration</label>
+          <select id="banDurationSelect" class="text-input">
+            <option value="24">Temporary — 24 hours</option>
+            <option value="1">Temporary — 1 hour</option>
+            <option value="72">Temporary — 3 days</option>
+            <option value="168">Temporary — 7 days</option>
+            <option value="720">Temporary — 30 days</option>
+            <option value="custom">Custom hours…</option>
+            <option value="0">Permanent</option>
+          </select>
+          <div id="banCustomHoursWrap" hidden>
+            <label class="field-label" for="banCustomHoursInput">Custom duration (hours)</label>
+            <input id="banCustomHoursInput" type="number" class="text-input" min="1" max="87600" step="1" placeholder="e.g. 12">
+          </div>
+          <label class="field-label" for="banReasonInput">Note to user (optional)</label>
+          <textarea id="banReasonInput" class="text-input notes" maxlength="500" placeholder="Reason shown to the user in notifications and on sign-in…"></textarea>
+          <div id="banStatus" class="status-msg" role="status" aria-live="polite"></div>
+          <div class="io-actions">
+            <button type="button" id="banCancelBtn" class="btn-outline btn-with-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+              <span>Cancel</span>
+            </button>
+            <button type="submit" id="banSubmitBtn" class="btn-danger btn-with-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m4.9 4.9 14.2 14.2"/></svg>
+              <span>Confirm Ban</span>
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   </div>

@@ -11,9 +11,12 @@ CREATE TABLE IF NOT EXISTS users (
   role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
   is_banned INTEGER NOT NULL DEFAULT 0 CHECK (is_banned IN (0, 1)),
   banned_at INTEGER,
+  ban_expires_at INTEGER,
+  ban_reason TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL DEFAULT (unixepoch())
 );
 
+CREATE INDEX IF NOT EXISTS idx_users_banned_expires ON users (is_banned, ban_expires_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users (email) WHERE email IS NOT NULL AND email != '';
 
 CREATE TABLE IF NOT EXISTS verification_codes (
@@ -164,3 +167,20 @@ CREATE INDEX IF NOT EXISTS idx_users_banned ON users (is_banned, banned_at DESC,
 CREATE INDEX IF NOT EXISTS idx_banned_build_authors_active_date ON banned_build_authors (is_active, banned_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_reports_created ON reports (created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_verification_codes_lookup ON verification_codes (user_id, purpose, target_email, used_at, created_at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  type TEXT NOT NULL CHECK (type IN ('post_removed', 'user_banned', 'user_unbanned')),
+  title TEXT NOT NULL,
+  message TEXT NOT NULL DEFAULT '',
+  post_id INTEGER REFERENCES posts(id) ON DELETE SET NULL,
+  ban_expires_at INTEGER,
+  is_read INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0, 1)),
+  read_at INTEGER,
+  created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_user_created ON notifications (user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_user_unread ON notifications (user_id, id DESC) WHERE is_read = 0;
+

@@ -15,6 +15,8 @@ interface UserRow {
   role: "user" | "admin";
   is_banned: number;
   banned_at: number | null;
+  ban_expires_at: number | null;
+  ban_reason: string;
   created_at: number;
 }
 
@@ -78,13 +80,32 @@ interface BannedAuthorRow {
   banned_by_username?: string | null;
 }
 
+type NotificationType = "post_removed" | "user_banned" | "user_unbanned";
+
+interface NotificationRow {
+  id: number;
+  user_id: number;
+  type: NotificationType;
+  title: string;
+  message: string;
+  post_id: number | null;
+  ban_expires_at: number | null;
+  is_read: number;
+  read_at: number | null;
+  created_at: number;
+}
+
 const SESSION_COOKIE_NAME = "mbl_session";
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
 const PBKDF2_ITERATIONS = 100_000;
 const REPORT_QUARANTINE_THRESHOLD = 3;
 const FEED_PAGE_SIZE = 20;
+const NOTIFICATIONS_PAGE_SIZE = 20;
+const MAX_TEMP_BAN_HOURS = 87_600; // 10 years
 const MAX_HTML_BYTES = 2 * 1024 * 1024;
 const SCRAPE_TIMEOUT_MS = 8_000;
+const NO_STORE_HEADERS = { "Cache-Control": "no-store" } as const;
+const PRIVATE_NO_STORE_HEADERS = { "Cache-Control": "private, no-store" } as const;
 const VERIFICATION_CODE_LENGTH = 4;
 const VERIFICATION_CODE_TTL_SECONDS = 15 * 60; // 15 minutes
 const VERIFICATION_CODE_RESEND_COOLDOWN_SECONDS = 60;
@@ -160,6 +181,8 @@ function ensureSchema(db: D1Database): Promise<void> {
           role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'admin')),
           is_banned INTEGER NOT NULL DEFAULT 0 CHECK (is_banned IN (0, 1)),
           banned_at INTEGER,
+          ban_expires_at INTEGER,
+          ban_reason TEXT NOT NULL DEFAULT '',
           created_at INTEGER NOT NULL DEFAULT (unixepoch())
         )`,
         `CREATE TABLE IF NOT EXISTS verification_codes (
@@ -274,6 +297,20 @@ function ensureSchema(db: D1Database): Promise<void> {
           created_at INTEGER NOT NULL DEFAULT (unixepoch())
         )`,
         `CREATE INDEX IF NOT EXISTS idx_moderation_events_created ON moderation_events (created_at DESC)`,
+        `CREATE TABLE IF NOT EXISTS notifications (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          type TEXT NOT NULL CHECK (type IN ('post_removed', 'user_banned', 'user_unbanned')),
+          title TEXT NOT NULL,
+          message TEXT NOT NULL DEFAULT '',
+          post_id INTEGER REFERENCES posts(id) ON DELETE SET NULL,
+          ban_expires_at INTEGER,
+          is_read INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0, 1)),
+          read_at INTEGER,
+          created_at INTEGER NOT NULL DEFAULT (unixepoch())
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_notifications_user_created ON notifications (user_id, id DESC)`,
+        `CREATE INDEX IF NOT EXISTS idx_notifications_user_unread ON notifications (user_id, id DESC) WHERE is_read = 0`,
       ];
       await db.batch(statements.map((sql) => db.prepare(sql)));
 
@@ -286,9 +323,16 @@ function ensureSchema(db: D1Database): Promise<void> {
       if (!userColNames.has("email_verified")) {
         await db.prepare("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0").run();
       }
-      await db
-        .prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users (email) WHERE email IS NOT NULL AND email != ''")
-        .run();
+      if (!userColNames.has("ban_expires_at")) {
+        await db.prepare("ALTER TABLE users ADD COLUMN ban_expires_at INTEGER").run();
+      }
+      if (!userColNames.has("ban_reason")) {
+        await db.prepare("ALTER TABLE users ADD COLUMN ban_reason TEXT NOT NULL DEFAULT ''").run();
+      }
+      await db.batch([
+        db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique ON users (email) WHERE email IS NOT NULL AND email != ''"),
+        db.prepare("CREATE INDEX IF NOT EXISTS idx_users_banned_expires ON users (is_banned, ban_expires_at)"),
+      ]);
 
       // Safe additive column migration for existing production posts table
       const postCols = await db.prepare("PRAGMA table_info(posts)").all<{ name: string }>();
@@ -584,30 +628,123 @@ function toSelfUser(u: UserRow): PublicUser {
   };
 }
 
-async function getAuthenticatedUser(request: Request, env: Env): Promise<UserRow | null> {
+function formatUtcTimestamp(unixSeconds: number): string {
+  return `${new Date(unixSeconds * 1000).toISOString().replace("T", " ").slice(0, 16)} UTC`;
+}
+
+function buildBannedUserPayload(banReason: string | null | undefined, banExpiresAt: number | null | undefined) {
+  const cleanReason = String(banReason ?? "").trim();
+  const expiresAt = banExpiresAt != null && Number.isFinite(Number(banExpiresAt)) ? Number(banExpiresAt) : null;
+  const isTemporary = expiresAt !== null;
+  const parts: string[] = [
+    isTemporary ? "Your account is temporarily suspended." : "Your account has been banned.",
+  ];
+  if (cleanReason) parts.push(`Reason: ${cleanReason}`);
+  if (expiresAt !== null) parts.push(`Expires: ${formatUtcTimestamp(expiresAt)}.`);
+  return {
+    error: parts.join(" "),
+    code: "USER_BANNED",
+    ban_reason: cleanReason,
+    ban_expires_at: expiresAt,
+    is_temporary: isTemporary,
+  };
+}
+
+function createNotificationStmt(
+  db: D1Database,
+  params: {
+    userId: number;
+    type: NotificationType;
+    title: string;
+    message?: string;
+    postId?: number | null;
+    banExpiresAt?: number | null;
+  }
+) {
+  return db
+    .prepare(
+      `INSERT INTO notifications (user_id, type, title, message, post_id, ban_expires_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    )
+    .bind(
+      params.userId,
+      params.type,
+      params.title.slice(0, 160),
+      String(params.message ?? "").trim().slice(0, 500),
+      params.postId ?? null,
+      params.banExpiresAt ?? null
+    );
+}
+
+async function getUnreadNotificationCount(db: D1Database, userId: number): Promise<number> {
+  const row = await db
+    .prepare("SELECT COUNT(*) AS cnt FROM notifications WHERE user_id = ? AND is_read = 0")
+    .bind(userId)
+    .first<{ cnt: number }>();
+  return Number(row?.cnt ?? 0);
+}
+
+async function liftExpiredBan(db: D1Database, userId: number): Promise<void> {
+  await db
+    .prepare("UPDATE users SET is_banned = 0, banned_at = NULL, ban_expires_at = NULL, ban_reason = '' WHERE id = ?")
+    .bind(userId)
+    .run();
+}
+
+async function getAuthenticatedUserWithMeta(
+  request: Request,
+  env: Env,
+  includeUnreadCount = false
+): Promise<{ user: UserRow; unreadNotifications: number } | null> {
   const cookies = parseCookies(request);
   const token = cookies[SESSION_COOKIE_NAME];
   if (!token) return null;
 
   const tokenHash = await sha256Hex(token);
+  const unreadSelect = includeUnreadCount
+    ? ", (SELECT COUNT(*) FROM notifications n WHERE n.user_id = u.id AND n.is_read = 0) AS unread_notifications"
+    : "";
   const row = await env.DB.prepare(
-    `SELECT u.id, u.username, u.password_hash, u.email, u.email_verified, u.role, u.is_banned, u.banned_at, u.created_at, s.expires_at
+    `SELECT u.id, u.username, u.password_hash, u.email, u.email_verified, u.role,
+            u.is_banned, u.banned_at, u.ban_expires_at, u.ban_reason, u.created_at,
+            s.expires_at${unreadSelect}
      FROM sessions s
      JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ?`
   )
     .bind(tokenHash)
-    .first<UserRow & { expires_at: number }>();
+    .first<UserRow & { expires_at: number; unread_notifications?: number }>();
 
   if (!row) return null;
 
   const now = Math.floor(Date.now() / 1000);
-  if (row.expires_at <= now || row.is_banned === 1) {
+  if (row.expires_at <= now) {
     await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(tokenHash).run();
     return null;
   }
 
-  return row;
+  if (row.is_banned === 1) {
+    if (row.ban_expires_at !== null && row.ban_expires_at <= now) {
+      await liftExpiredBan(env.DB, row.id);
+      row.is_banned = 0;
+      row.banned_at = null;
+      row.ban_expires_at = null;
+      row.ban_reason = "";
+    } else {
+      await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(tokenHash).run();
+      return null;
+    }
+  }
+
+  return {
+    user: row,
+    unreadNotifications: Number(row.unread_notifications ?? 0),
+  };
+}
+
+async function getAuthenticatedUser(request: Request, env: Env): Promise<UserRow | null> {
+  const auth = await getAuthenticatedUserWithMeta(request, env, false);
+  return auth ? auth.user : null;
 }
 
 async function createSession(userId: number, env: Env): Promise<string> {
@@ -1424,7 +1561,7 @@ async function handleRegister(request: Request, env: Env): Promise<Response> {
     const inserted = await env.DB.prepare(
       `INSERT INTO users (username, password_hash, email, email_verified, role)
        VALUES (?, ?, ?, 0, 'user')
-       RETURNING id, username, password_hash, email, email_verified, role, is_banned, banned_at, created_at`
+       RETURNING id, username, password_hash, email, email_verified, role, is_banned, banned_at, ban_expires_at, ban_reason, created_at`
     )
       .bind(username, passwordHash, email)
       .first<UserRow>();
@@ -1436,9 +1573,13 @@ async function handleRegister(request: Request, env: Env): Promise<Response> {
       {
         user: toSelfUser(inserted),
         email_configured: isEmailDeliveryConfigured(env),
+        unread_notifications: 0,
       },
       201,
-      { "Set-Cookie": buildSessionCookie(token, SESSION_TTL_SECONDS) }
+      {
+        "Set-Cookie": buildSessionCookie(token, SESSION_TTL_SECONDS),
+        ...PRIVATE_NO_STORE_HEADERS,
+      }
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
@@ -1463,7 +1604,7 @@ async function handleLogin(request: Request, env: Env): Promise<Response> {
   }
 
   const user = await env.DB.prepare(
-    `SELECT id, username, password_hash, email, email_verified, role, is_banned, banned_at, created_at
+    `SELECT id, username, password_hash, email, email_verified, role, is_banned, banned_at, ban_expires_at, ban_reason, created_at
      FROM users
      WHERE username = ?`
   )
@@ -1475,18 +1616,34 @@ async function handleLogin(request: Request, env: Env): Promise<Response> {
   const valid = await verifyPassword(password, user.password_hash);
   if (!valid) return errorResponse("Invalid username or password.", 401);
 
+  const now = Math.floor(Date.now() / 1000);
   if (user.is_banned === 1) {
-    return errorResponse("Your account has been banned.", 403);
+    if (user.ban_expires_at !== null && user.ban_expires_at <= now) {
+      await liftExpiredBan(env.DB, user.id);
+      user.is_banned = 0;
+      user.banned_at = null;
+      user.ban_expires_at = null;
+      user.ban_reason = "";
+    } else {
+      return jsonResponse(buildBannedUserPayload(user.ban_reason, user.ban_expires_at), 403, PRIVATE_NO_STORE_HEADERS);
+    }
   }
 
-  const token = await createSession(user.id, env);
+  const [token, unreadNotifications] = await Promise.all([
+    createSession(user.id, env),
+    getUnreadNotificationCount(env.DB, user.id),
+  ]);
   return jsonResponse(
     {
       user: toSelfUser(user),
       email_configured: isEmailDeliveryConfigured(env),
+      unread_notifications: unreadNotifications,
     },
     200,
-    { "Set-Cookie": buildSessionCookie(token, SESSION_TTL_SECONDS) }
+    {
+      "Set-Cookie": buildSessionCookie(token, SESSION_TTL_SECONDS),
+      ...PRIVATE_NO_STORE_HEADERS,
+    }
   );
 }
 
@@ -1500,16 +1657,31 @@ async function handleLogout(request: Request, env: Env): Promise<Response> {
   return jsonResponse(
     { ok: true },
     200,
-    { "Set-Cookie": buildSessionCookie("", 0) }
+    {
+      "Set-Cookie": buildSessionCookie("", 0),
+      ...PRIVATE_NO_STORE_HEADERS,
+    }
   );
 }
 
 async function handleMe(request: Request, env: Env): Promise<Response> {
-  const user = await getAuthenticatedUser(request, env);
-  if (!user) {
-    return jsonResponse({ user: null, email_configured: isEmailDeliveryConfigured(env) }, 401);
+  const auth = await getAuthenticatedUserWithMeta(request, env, true);
+  if (!auth) {
+    return jsonResponse(
+      { user: null, email_configured: isEmailDeliveryConfigured(env), unread_notifications: 0 },
+      401,
+      PRIVATE_NO_STORE_HEADERS
+    );
   }
-  return jsonResponse({ user: toSelfUser(user), email_configured: isEmailDeliveryConfigured(env) }, 200);
+  return jsonResponse(
+    {
+      user: toSelfUser(auth.user),
+      email_configured: isEmailDeliveryConfigured(env),
+      unread_notifications: auth.unreadNotifications,
+    },
+    200,
+    PRIVATE_NO_STORE_HEADERS
+  );
 }
 
 async function handleRequestEmailCode(request: Request, env: Env): Promise<Response> {
@@ -1723,19 +1895,19 @@ async function handleForgotPassword(request: Request, env: Env): Promise<Respons
     });
 
   const user = await env.DB.prepare(
-    `SELECT id, username, email, email_verified, is_banned
+    `SELECT id, username, email, email_verified, is_banned, ban_expires_at
      FROM users
      WHERE email = ?
      LIMIT 1`
   )
     .bind(email)
-    .first<{ id: number; username: string; email: string; email_verified: number; is_banned: number }>();
-
-  if (!user || user.is_banned === 1) {
-    return genericOk();
-  }
+    .first<{ id: number; username: string; email: string; email_verified: number; is_banned: number; ban_expires_at: number | null }>();
 
   const now = Math.floor(Date.now() / 1000);
+  const activeBan = user && user.is_banned === 1 && (user.ban_expires_at === null || user.ban_expires_at > now);
+  if (!user || activeBan) {
+    return genericOk();
+  }
   const recent = await env.DB.prepare(
     `SELECT created_at FROM verification_codes
      WHERE user_id = ? AND purpose = 'password_reset'
@@ -1804,16 +1976,16 @@ async function handleResetPassword(request: Request, env: Env): Promise<Response
   }
 
   const user = await env.DB.prepare(
-    "SELECT id, username, is_banned FROM users WHERE email = ? LIMIT 1"
+    "SELECT id, username, is_banned, ban_expires_at FROM users WHERE email = ? LIMIT 1"
   )
     .bind(email)
-    .first<{ id: number; username: string; is_banned: number }>();
-
-  if (!user || user.is_banned === 1) {
-    return errorResponse("Invalid or expired reset code.", 400);
-  }
+    .first<{ id: number; username: string; is_banned: number; ban_expires_at: number | null }>();
 
   const now = Math.floor(Date.now() / 1000);
+  const activeBan = user && user.is_banned === 1 && (user.ban_expires_at === null || user.ban_expires_at > now);
+  if (!user || activeBan) {
+    return errorResponse("Invalid or expired reset code.", 400);
+  }
   const row = await env.DB.prepare(
     `SELECT id, code_hash, attempts, expires_at
      FROM verification_codes
@@ -2014,16 +2186,20 @@ async function handleListPosts(request: Request, env: Env, url: URL): Promise<Re
     const total = bounds?.total ?? 0;
 
     if (!bounds || total === 0 || bounds.min_id === null || bounds.max_id === null) {
-      return jsonResponse({
-        posts: [],
-        sort: "random",
-        page: 1,
-        limit,
-        offset: 0,
-        total: 0,
-        total_pages: 1,
-        has_more: false,
-      });
+      return jsonResponse(
+        {
+          posts: [],
+          sort: "random",
+          page: 1,
+          limit,
+          offset: 0,
+          total: 0,
+          total_pages: 1,
+          has_more: false,
+        },
+        200,
+        NO_STORE_HEADERS
+      );
     }
 
     const pivot = randomIntInclusive(bounds.min_id, bounds.max_id);
@@ -2059,16 +2235,20 @@ async function handleListPosts(request: Request, env: Env, url: URL): Promise<Re
     }
 
     const totalPages = Math.max(1, Math.ceil(total / limit));
-    return jsonResponse({
-      posts: shuffleArray(rows).map(formatPost),
-      sort: "random",
-      page: 1,
-      limit,
-      offset: 0,
-      total,
-      total_pages: totalPages,
-      has_more: total > limit,
-    });
+    return jsonResponse(
+      {
+        posts: shuffleArray(rows).map(formatPost),
+        sort: "random",
+        page: 1,
+        limit,
+        offset: 0,
+        total,
+        total_pages: totalPages,
+        has_more: total > limit,
+      },
+      200,
+      NO_STORE_HEADERS
+    );
   }
 
   const orderBy =
@@ -2102,16 +2282,23 @@ async function handleListPosts(request: Request, env: Env, url: URL): Promise<Re
     .bind(viewerId, viewerId, ...whereBinds, limit, safeOffset)
     .all<PostRow>();
 
-  return jsonResponse({
-    posts: (result.results ?? []).map(formatPost),
-    sort: sortParam,
-    page: safePage,
-    limit,
-    offset: safeOffset,
-    total,
-    total_pages: totalPages,
-    has_more: safePage < totalPages,
-  });
+  // Intentionally uncached: responses embed per-user flags (liked_by_me, favorited_by_me,
+  // own quarantined posts), build_cache holds scrape metadata only (not moderated feed rows),
+  // and this query does not yet filter banned users/build authors/restricted_links.
+  return jsonResponse(
+    {
+      posts: (result.results ?? []).map(formatPost),
+      sort: sortParam,
+      page: safePage,
+      limit,
+      offset: safeOffset,
+      total,
+      total_pages: totalPages,
+      has_more: safePage < totalPages,
+    },
+    200,
+    NO_STORE_HEADERS
+  );
 }
 
 async function handleGetPost(request: Request, env: Env, postIdStr: string): Promise<Response> {
@@ -2147,7 +2334,7 @@ async function handleGetPost(request: Request, env: Env, postIdStr: string): Pro
     return errorResponse("Post not found.", 404);
   }
 
-  return jsonResponse({ post: formatPost(row) });
+  return jsonResponse({ post: formatPost(row) }, 200, NO_STORE_HEADERS);
 }
 
 async function handleScrape(request: Request, env: Env, url: URL): Promise<Response> {
@@ -2815,6 +3002,151 @@ async function handleCreateReport(request: Request, env: Env): Promise<Response>
   }
 }
 
+// --- Notification Handlers ---
+
+function formatNotification(row: NotificationRow) {
+  return {
+    id: row.id,
+    type: row.type,
+    title: row.title,
+    message: row.message,
+    post_id: row.post_id,
+    ban_expires_at: row.ban_expires_at,
+    is_read: row.is_read === 1,
+    read_at: row.read_at,
+    created_at: row.created_at,
+  };
+}
+
+async function handleGetUnreadNotificationCount(request: Request, env: Env): Promise<Response> {
+  const user = await getAuthenticatedUser(request, env);
+  if (!user) return errorResponse("Authentication required.", 401, PRIVATE_NO_STORE_HEADERS);
+
+  const unreadCount = await getUnreadNotificationCount(env.DB, user.id);
+  return jsonResponse({ unread_count: unreadCount }, 200, PRIVATE_NO_STORE_HEADERS);
+}
+
+async function handleListNotifications(request: Request, env: Env, url: URL): Promise<Response> {
+  const user = await getAuthenticatedUser(request, env);
+  if (!user) return errorResponse("Authentication required.", 401, PRIVATE_NO_STORE_HEADERS);
+
+  const limitRaw = Number(url.searchParams.get("limit") ?? NOTIFICATIONS_PAGE_SIZE);
+  const limit = Number.isFinite(limitRaw)
+    ? Math.min(50, Math.max(1, Math.trunc(limitRaw)))
+    : NOTIFICATIONS_PAGE_SIZE;
+
+  const beforeIdParam = url.searchParams.get("before_id");
+  let beforeId: number | null = null;
+  if (beforeIdParam !== null && beforeIdParam !== "") {
+    const parsed = Number(beforeIdParam);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      return errorResponse("Invalid before_id parameter.", 400, PRIVATE_NO_STORE_HEADERS);
+    }
+    beforeId = parsed;
+  }
+
+  const unreadOnly = url.searchParams.get("unread") === "1";
+  const whereParts = ["user_id = ?"];
+  const binds: Array<number> = [user.id];
+  if (unreadOnly) {
+    whereParts.push("is_read = 0");
+  }
+  if (beforeId !== null) {
+    whereParts.push("id < ?");
+    binds.push(beforeId);
+  }
+
+  const [listRes, countRes] = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT id, user_id, type, title, message, post_id, ban_expires_at, is_read, read_at, created_at
+       FROM notifications
+       WHERE ${whereParts.join(" AND ")}
+       ORDER BY id DESC
+       LIMIT ?`
+    ).bind(...binds, limit + 1),
+    env.DB.prepare(
+      "SELECT COUNT(*) AS cnt FROM notifications WHERE user_id = ? AND is_read = 0"
+    ).bind(user.id),
+  ]);
+
+  const rows = ((listRes?.results ?? []) as NotificationRow[]);
+  const hasMore = rows.length > limit;
+  const pageRows = hasMore ? rows.slice(0, limit) : rows;
+  const nextBeforeId = hasMore && pageRows.length > 0 ? pageRows[pageRows.length - 1].id : null;
+  const unreadRow = (countRes?.results?.[0] ?? null) as { cnt: number } | null;
+
+  return jsonResponse(
+    {
+      notifications: pageRows.map(formatNotification),
+      unread_count: Number(unreadRow?.cnt ?? 0),
+      has_more: hasMore,
+      next_before_id: nextBeforeId,
+    },
+    200,
+    PRIVATE_NO_STORE_HEADERS
+  );
+}
+
+async function handleMarkNotificationRead(
+  request: Request,
+  env: Env,
+  notifIdStr: string
+): Promise<Response> {
+  const user = await getAuthenticatedUser(request, env);
+  if (!user) return errorResponse("Authentication required.", 401, PRIVATE_NO_STORE_HEADERS);
+
+  const notifId = Number(notifIdStr);
+  if (!Number.isInteger(notifId) || notifId <= 0) {
+    return errorResponse("Invalid notification ID.", 400, PRIVATE_NO_STORE_HEADERS);
+  }
+
+  const [updateRes, countRes] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE notifications
+       SET is_read = 1, read_at = unixepoch()
+       WHERE id = ? AND user_id = ? AND is_read = 0`
+    ).bind(notifId, user.id),
+    env.DB.prepare(
+      "SELECT COUNT(*) AS cnt FROM notifications WHERE user_id = ? AND is_read = 0"
+    ).bind(user.id),
+  ]);
+
+  const unreadRow = (countRes?.results?.[0] ?? null) as { cnt: number } | null;
+  return jsonResponse(
+    {
+      ok: true,
+      id: notifId,
+      marked: Boolean(updateRes?.meta && updateRes.meta.changes > 0),
+      unread_count: Number(unreadRow?.cnt ?? 0),
+    },
+    200,
+    PRIVATE_NO_STORE_HEADERS
+  );
+}
+
+async function handleMarkAllNotificationsRead(request: Request, env: Env): Promise<Response> {
+  const user = await getAuthenticatedUser(request, env);
+  if (!user) return errorResponse("Authentication required.", 401, PRIVATE_NO_STORE_HEADERS);
+
+  const res = await env.DB.prepare(
+    `UPDATE notifications
+     SET is_read = 1, read_at = unixepoch()
+     WHERE user_id = ? AND is_read = 0`
+  )
+    .bind(user.id)
+    .run();
+
+  return jsonResponse(
+    {
+      ok: true,
+      updated: Number(res.meta?.changes ?? 0),
+      unread_count: 0,
+    },
+    200,
+    PRIVATE_NO_STORE_HEADERS
+  );
+}
+
 // --- Admin Handlers ---
 
 async function requireAdmin(request: Request, env: Env): Promise<{ admin: UserRow } | { response: Response }> {
@@ -2838,6 +3170,7 @@ async function handleAdminListReports(request: Request, env: Env, url: URL): Pro
   const limit = Number.isFinite(limitRaw) ? Math.min(100, Math.max(1, Math.trunc(limitRaw))) : 50;
   const offset = Number.isFinite(offsetRaw) ? Math.max(0, Math.trunc(offsetRaw)) : 0;
 
+  const now = Math.floor(Date.now() / 1000);
   const whereClause = statusFilter === "all" ? "" : "WHERE r.status = ?";
   const query = `
     SELECT r.id, r.post_id, r.reporter_id,
@@ -2849,7 +3182,10 @@ async function handleAdminListReports(request: Request, env: Env, url: URL): Pro
            p.like_count AS post_like_count, p.created_at AS post_created_at,
            p.status AS post_status, p.report_count AS post_report_count,
            p.user_id AS post_author_id,
-           author.username AS post_author_username, author.is_banned AS post_author_banned,
+           author.username AS post_author_username,
+           CASE WHEN author.is_banned = 1 AND (author.ban_expires_at IS NULL OR author.ban_expires_at > ?) THEN 1 ELSE 0 END AS post_author_banned,
+           author.ban_expires_at AS post_author_ban_expires_at,
+           author.ban_reason AS post_author_ban_reason,
            EXISTS(
              SELECT 1 FROM banned_build_authors ba
              WHERE ba.author_name = p.author_name COLLATE NOCASE AND ba.is_active = 1
@@ -2866,17 +3202,18 @@ async function handleAdminListReports(request: Request, env: Env, url: URL): Pro
   const stmt = env.DB.prepare(query);
   const bound =
     statusFilter === "all"
-      ? stmt.bind(limit, offset)
-      : stmt.bind(statusFilter, limit, offset);
+      ? stmt.bind(now, limit, offset)
+      : stmt.bind(now, statusFilter, limit, offset);
 
   const result = await bound.all();
-  return jsonResponse({ reports: result.results ?? [], limit, offset, status: statusFilter });
+  return jsonResponse({ reports: result.results ?? [], limit, offset, status: statusFilter }, 200, PRIVATE_NO_STORE_HEADERS);
 }
 
 async function handleAdminListBans(request: Request, env: Env): Promise<Response> {
   const auth = await requireAdmin(request, env);
   if ("response" in auth) return auth.response;
 
+  const now = Math.floor(Date.now() / 1000);
   const [authorsRes, usersRes] = await env.DB.batch([
     env.DB.prepare(
       `SELECT ba.id, ba.author_name, ba.is_active, ba.reason, ba.banned_by, ba.banned_at,
@@ -2887,17 +3224,21 @@ async function handleAdminListBans(request: Request, env: Env): Promise<Response
        ORDER BY ba.banned_at DESC, ba.id DESC`
     ),
     env.DB.prepare(
-      `SELECT id, username, role, is_banned, banned_at, created_at
+      `SELECT id, username, role, is_banned, banned_at, ban_expires_at, ban_reason, created_at
        FROM users
-       WHERE is_banned = 1
+       WHERE is_banned = 1 AND (ban_expires_at IS NULL OR ban_expires_at > ?)
        ORDER BY banned_at DESC, id DESC`
-    ),
+    ).bind(now),
   ]);
 
-  return jsonResponse({
-    banned_authors: (authorsRes?.results ?? []) as BannedAuthorRow[],
-    banned_users: usersRes?.results ?? [],
-  });
+  return jsonResponse(
+    {
+      banned_authors: (authorsRes?.results ?? []) as BannedAuthorRow[],
+      banned_users: usersRes?.results ?? [],
+    },
+    200,
+    PRIVATE_NO_STORE_HEADERS
+  );
 }
 
 async function handleAdminAction(request: Request, env: Env): Promise<Response> {
@@ -2912,6 +3253,8 @@ async function handleAdminAction(request: Request, env: Env): Promise<Response> 
     author_name?: unknown;
     banned_author_id?: unknown;
     ban_build_author?: unknown;
+    ban_duration_hours?: unknown;
+    ban_expires_at?: unknown;
     report_id?: unknown;
     notes?: unknown;
   }>(request);
@@ -3186,7 +3529,7 @@ async function handleAdminAction(request: Request, env: Env): Promise<Response> 
 
     await env.DB.batch([
       env.DB.prepare(
-        "UPDATE users SET is_banned = 0, banned_at = NULL WHERE id = ?"
+        "UPDATE users SET is_banned = 0, banned_at = NULL, ban_expires_at = NULL, ban_reason = '' WHERE id = ?"
       ).bind(targetUserId),
       recordModerationEventStmt(env.DB, {
         adminId: admin.id,
@@ -3196,9 +3539,16 @@ async function handleAdminAction(request: Request, env: Env): Promise<Response> 
         reportId,
         notes,
       }),
+      createNotificationStmt(env.DB, {
+        userId: targetUserId,
+        type: "user_unbanned",
+        title: "Account ban lifted",
+        message: notes || "Your account access has been restored by a moderator.",
+        postId,
+      }),
     ]);
 
-    return jsonResponse({ ok: true, action: "unban_user", target_user_id: targetUserId });
+    return jsonResponse({ ok: true, action: "unban_user", target_user_id: targetUserId }, 200, PRIVATE_NO_STORE_HEADERS);
   }
 
   // action === "ban_user"
@@ -3216,6 +3566,28 @@ async function handleAdminAction(request: Request, env: Env): Promise<Response> 
     return errorResponse("You cannot ban your own account.", 400);
   }
 
+  const now = Math.floor(Date.now() / 1000);
+  let banExpiresAt: number | null = null;
+  if (body.ban_duration_hours != null && String(body.ban_duration_hours).trim() !== "") {
+    const hours = Number(body.ban_duration_hours);
+    if (!Number.isFinite(hours) || hours < 0 || hours > MAX_TEMP_BAN_HOURS) {
+      return errorResponse(`ban_duration_hours must be between 0 (permanent) and ${MAX_TEMP_BAN_HOURS}.`, 400);
+    }
+    if (hours > 0) {
+      banExpiresAt = now + Math.max(60, Math.round(hours * 3600));
+    }
+  } else if (body.ban_expires_at != null && String(body.ban_expires_at).trim() !== "") {
+    const parsedExpires = Number(body.ban_expires_at);
+    if (
+      !Number.isInteger(parsedExpires) ||
+      parsedExpires <= now ||
+      parsedExpires > now + MAX_TEMP_BAN_HOURS * 3600
+    ) {
+      return errorResponse("ban_expires_at must be a valid future Unix timestamp (in seconds).", 400);
+    }
+    banExpiresAt = parsedExpires;
+  }
+
   const targetUser = await env.DB.prepare("SELECT id, role FROM users WHERE id = ?")
     .bind(targetUserId)
     .first<{ id: number; role: string }>();
@@ -3224,18 +3596,41 @@ async function handleAdminAction(request: Request, env: Env): Promise<Response> 
     return errorResponse("Cannot ban another admin.", 403);
   }
 
+  const banNote = notes || (banExpiresAt
+    ? "Your account has been temporarily suspended by a moderator."
+    : "Your account has been banned by a moderator.");
+  const banNotifTitle = banExpiresAt ? "Account temporarily suspended" : "Account banned";
+
   await env.DB.batch([
     env.DB.prepare(
-      "UPDATE users SET is_banned = 1, banned_at = unixepoch() WHERE id = ?"
-    ).bind(targetUserId),
+      "UPDATE users SET is_banned = 1, banned_at = ?, ban_expires_at = ?, ban_reason = ? WHERE id = ?"
+    ).bind(now, banExpiresAt, notes, targetUserId),
     env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(targetUserId),
     env.DB.prepare(
       `INSERT INTO moderation_actions (admin_id, action, post_id, target_user_id, report_id, notes)
        VALUES (?, 'ban_user', ?, ?, ?, ?)`
     ).bind(admin.id, postId, targetUserId, reportId, notes),
+    createNotificationStmt(env.DB, {
+      userId: targetUserId,
+      type: "user_banned",
+      title: banNotifTitle,
+      message: banNote,
+      postId,
+      banExpiresAt,
+    }),
   ]);
 
-  return jsonResponse({ ok: true, action: "ban_user", target_user_id: targetUserId });
+  return jsonResponse(
+    {
+      ok: true,
+      action: "ban_user",
+      target_user_id: targetUserId,
+      ban_expires_at: banExpiresAt,
+      ban_reason: notes,
+    },
+    200,
+    PRIVATE_NO_STORE_HEADERS
+  );
 }
 
 // --- Router ---
@@ -3372,6 +3767,21 @@ export default {
       // Reports route
       if (path === "/api/reports" && method === "POST") {
         return await handleCreateReport(request, env);
+      }
+
+      // Notification routes
+      if (path === "/api/notifications/unread-count" && method === "GET") {
+        return await handleGetUnreadNotificationCount(request, env);
+      }
+      if (path === "/api/notifications" && method === "GET") {
+        return await handleListNotifications(request, env, url);
+      }
+      if (path === "/api/notifications/read-all" && method === "POST") {
+        return await handleMarkAllNotificationsRead(request, env);
+      }
+      const notifReadMatch = path.match(/^\/api\/notifications\/(\d+)\/read$/);
+      if (notifReadMatch && method === "POST") {
+        return await handleMarkNotificationRead(request, env, notifReadMatch[1]);
       }
 
       // Admin routes
