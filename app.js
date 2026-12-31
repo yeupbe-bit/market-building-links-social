@@ -447,6 +447,13 @@
       } catch { return ""; }
     }
 
+    function formatDateTime(ts) {
+      if (!ts) return "";
+      try {
+        return new Date(ts).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+      } catch { return ""; }
+    }
+
     function parseStrictBuildUrl(rawUrl) {
       const trimmed = (rawUrl || "").trim();
       if (!trimmed) return null;
