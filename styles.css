@@ -1077,6 +1077,7 @@
       color: var(--glow);
     }
     .account-pill.is-admin {
+      background: rgba(255, 210, 63, 0.14);
       border-color: var(--star);
       color: var(--star);
     }
