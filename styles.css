@@ -2064,5 +2064,33 @@
       }
     }
 
+    /* Header notification button & unread badge */
+    .notif-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .notif-badge {
+      position: absolute;
+      top: 1px;
+      right: 1px;
+      min-width: 16px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: #ef4444;
+      color: #ffffff;
+      font-size: 0.625rem;
+      font-weight: 700;
+      line-height: 16px;
+      text-align: center;
+      box-shadow: 0 0 0 2px var(--bg, #0d151d);
+      pointer-events: none;
+    }
+    .notif-badge[hidden] {
+      display: none !important;
+    }
+
 
 

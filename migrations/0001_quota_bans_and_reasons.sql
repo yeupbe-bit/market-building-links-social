@@ -47,5 +47,4 @@ CREATE INDEX IF NOT EXISTS idx_moderation_events_created ON moderation_events (c
 -- 4. Additive column for extended report reasons (e.g. 'nsfw_livery')
 --    without recreating or dropping the existing reports table.
 --    (Note: run this once; the Worker's ensureSchema() also checks PRAGMA table_info(reports) automatically.)
-ALTER TABLE reports ADD COLUMN custom_reason TEXT NOT NULL DEFAU
-LT '';
+ALTER TABLE reports ADD COLUMN custom_reason TEXT NOT NULL DEFAULT '';

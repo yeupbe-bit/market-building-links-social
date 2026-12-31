@@ -1937,7 +1937,7 @@
             dupExisting++;
             continue;
           }
-          if (!ok || !data) {
+          if (!ok || !data || data.error || data.ok === false) {
             failed++;
             continue;
           }
@@ -1947,10 +1947,12 @@
         }
       }
 
-      importing = false;
-      importBtn.disabled = false;
-      exportBtn.disabled = false;
-      uploadBtn.disabled = false;
+      setTimeout(() => {
+        importing = false;
+        importBtn.disabled = false;
+        exportBtn.disabled = false;
+        uploadBtn.disabled = false;
+      }, 800);
 
       if (authStopped) {
         setIoStatus("Sign in to publish builds.", true);
@@ -3181,15 +3183,25 @@
       }
     }
 
+    let lastSearchedQuery = "";
     searchInput.addEventListener("input", () => {
-      searchQuery = searchInput.value.trim().toLowerCase();
+      const nextQuery = searchInput.value.trim().toLowerCase();
+      searchQuery = nextQuery;
       if (activeTagFilter) { activeTagFilter = ""; renderTagFilterBar(); }
       if (viewMode === "profile") closeProfileView();
       else renderBuilds();
       clearTimeout(searchDebounceTimer);
+      if (!nextQuery) {
+        lastSearchedQuery = "";
+        return;
+      }
+      if (nextQuery === lastSearchedQuery) return;
       searchDebounceTimer = setTimeout(() => {
+        const current = searchInput.value.trim().toLowerCase();
+        if (!current || current === lastSearchedQuery) return;
+        lastSearchedQuery = current;
         if (viewMode === "feed") loadPostsFromApi(1);
-      }, 280);
+      }, 380);
     });
     if (tagFilterClearBtn) tagFilterClearBtn.addEventListener("click", clearAllFilters);
 
@@ -3484,6 +3496,78 @@
         openAddModal();
       }
     });
+
+    /* Polling pause/resume when tab visibility changes */
+    const activePollers = new Set();
+    function registerPollingTask(fn, intervalMs) {
+      let timerId = null;
+      const start = () => {
+        if (timerId !== null || document.hidden) return;
+        timerId = setInterval(() => {
+          if (!document.hidden) fn();
+        }, intervalMs);
+      };
+      const stop = () => {
+        if (timerId !== null) {
+          clearInterval(timerId);
+          timerId = null;
+        }
+      };
+      const entry = { start, stop };
+      activePollers.add(entry);
+      start();
+      return () => {
+        stop();
+        activePollers.delete(entry);
+      };
+    }
+    document.addEventListener("visibilitychange", () => {
+      activePollers.forEach((p) => {
+        if (document.hidden) p.stop();
+        else p.start();
+      });
+    });
+
+    /* Global form submit lock (isSubmitting) with short post-submit cooldown */
+    const SUBMIT_COOLDOWN_MS = 800;
+    document.addEventListener("submit", (e) => {
+      const form = e.target;
+      if (!(form instanceof HTMLFormElement)) return;
+      if (form.dataset.isSubmitting === "true") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+      form.dataset.isSubmitting = "true";
+      const submitControls = Array.from(form.querySelectorAll('button[type="submit"], input[type="submit"], button:not([type])'));
+      submitControls.forEach((btn) => { btn.disabled = true; });
+      setTimeout(() => {
+        form.dataset.isSubmitting = "false";
+        submitControls.forEach((btn) => { btn.disabled = false; });
+      }, SUBMIT_COOLDOWN_MS);
+    }, true);
+
+    /* Header notification button & unread badge (UI shell; backend delivery deferred) */
+    const notifBtn = document.getElementById("notifBtn");
+    const notifBadge = document.getElementById("notifBadge");
+    function setUnreadNotificationCount(count) {
+      if (!notifBadge) return;
+      const n = Math.max(0, Number(count) || 0);
+      if (n > 0) {
+        notifBadge.textContent = n > 99 ? "99+" : String(n);
+        notifBadge.hidden = false;
+      } else {
+        notifBadge.textContent = "0";
+        notifBadge.hidden = true;
+      }
+    }
+    if (notifBtn) {
+      notifBtn.addEventListener("click", () => {
+        showToast("Notifications coming soon.", "info");
+      });
+    }
+    window.setUnreadNotificationCount = setUnreadNotificationCount;
+    window.registerPollingTask = registerPollingTask;
 
     syncFeedTabs();
     renderBuilds();
