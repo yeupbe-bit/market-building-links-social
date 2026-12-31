@@ -727,6 +727,19 @@
           if (norm) next.push(norm);
         }
         builds = next;
+        for (const b of next) {
+          const key = String(b.id);
+          const ls = likeSyncMap.get(key);
+          if (ls && !ls.timer && !ls.inFlight) {
+            ls.synced = Boolean(b.liked);
+            ls.syncedCount = Number(b.likesCount || 0);
+          }
+          const fs = favSyncMap.get(key);
+          if (fs && !fs.timer && !fs.inFlight) {
+            fs.synced = Boolean(b.favorite);
+            fs.syncedCount = Number(b.favoriteCount || 0);
+          }
+        }
         currentPage = Number(data.page) || pageQuery;
         totalBuilds = typeof data.total === "number" ? data.total : next.length;
         totalPages = Number(data.total_pages) || Math.max(1, Math.ceil(totalBuilds / FEED_PAGE_SIZE));
@@ -747,38 +760,109 @@
       }
     }
 
-    async function toggleLike(buildId) {
+    const TOGGLE_DEBOUNCE_MS = 800;
+    const likeSyncMap = new Map();
+    const favSyncMap = new Map();
+
+    function getToggleSyncState(map, key, currentActive, currentCount) {
+      let state = map.get(key);
+      if (!state) {
+        state = {
+          synced: Boolean(currentActive),
+          syncedCount: Number(currentCount || 0),
+          timer: null,
+          inFlight: false,
+        };
+        map.set(key, state);
+      }
+      return state;
+    }
+
+    function applyLikeUi(build) {
+      renderBuilds();
+      if (viewMode === "profile") renderProfile();
+      if (activeBuildId && String(activeBuildId) === String(build.id)) renderDetail(build);
+    }
+
+    function scheduleLikeSync(build, state) {
+      clearTimeout(state.timer);
+      state.timer = setTimeout(async () => {
+        state.timer = null;
+        if (state.inFlight) {
+          scheduleLikeSync(build, state);
+          return;
+        }
+        const desired = Boolean(build.liked);
+        // Skip API call if final state matches last synced server state
+        if (desired === state.synced) return;
+
+        state.inFlight = true;
+        try {
+          const { ok, status, data } = await apiFetch(`/api/posts/${encodeURIComponent(build.id)}/like`, {
+            method: "POST",
+            body: JSON.stringify({ active: desired }),
+          });
+          if (status === 401) {
+            build.liked = state.synced;
+            build.likesCount = state.syncedCount;
+            applyLikeUi(build);
+            showToast("Sign in to like builds.");
+            openAuthModal();
+            return;
+          }
+          if (status === 429) {
+            build.liked = state.synced;
+            build.likesCount = state.syncedCount;
+            applyLikeUi(build);
+            showToast((data && data.error) || "Too many requests. Please slow down.", null, null, 3500, true);
+            return;
+          }
+          if (!ok) {
+            throw new Error((data && data.error) || `Failed to update like (${status})`);
+          }
+          const serverLiked = typeof data.liked === "boolean" ? data.liked : desired;
+          const serverCount = data.like_count ?? data.likes_count ?? data.likesCount ?? data.likes;
+          state.synced = serverLiked;
+          state.syncedCount = typeof serverCount === "number" ? serverCount : Math.max(0, state.syncedCount + (serverLiked ? 1 : -1));
+
+          // Only overwrite UI if user hasn't toggled again while request was in flight
+          if (Boolean(build.liked) === desired) {
+            build.liked = state.synced;
+            build.likesCount = state.syncedCount;
+            applyLikeUi(build);
+          } else {
+            scheduleLikeSync(build, state);
+          }
+        } catch (err) {
+          build.liked = state.synced;
+          build.likesCount = state.syncedCount;
+          applyLikeUi(build);
+          showToast(err.message || "Could not update like.", null, null, 3500, true);
+        } finally {
+          state.inFlight = false;
+        }
+      }, TOGGLE_DEBOUNCE_MS);
+    }
+
+    function toggleLike(buildId) {
       const build = findBuild(buildId);
       if (!build) return;
-      if (currentUser && build.userId != null && Number(build.userId) === Number(currentUser.id)) {
+      if (!currentUser) {
+        showToast("Sign in to like builds.");
+        openAuthModal();
+        return;
+      }
+      if (build.userId != null && Number(build.userId) === Number(currentUser.id)) {
         showToast("You cant like your own posts, silly! 🤪", null, null, 3500);
         return;
       }
-      try {
-        const { ok, status, data } = await apiFetch(`/api/posts/${encodeURIComponent(build.id)}/like`, {
-          method: "POST",
-        });
-        if (status === 401) {
-          showToast("Sign in to like builds.");
-          openAuthModal();
-          return;
-        }
-        if (!ok) {
-          throw new Error(data.error || `Failed to toggle like (${status})`);
-        }
-        const nextLiked = typeof data.liked === "boolean" ? data.liked : !build.liked;
-        const serverCount = data.like_count ?? data.likes_count ?? data.likesCount ?? data.likes;
-        build.liked = nextLiked;
-        if (typeof serverCount === "number") {
-          build.likesCount = serverCount;
-        } else {
-          build.likesCount = Math.max(0, (build.likesCount || 0) + (nextLiked ? 1 : -1));
-        }
-        renderBuilds();
-        if (activeBuildId && String(activeBuildId) === String(build.id)) renderDetail(build);
-      } catch (err) {
-        showToast(err.message || "Could not update like.", null, null, 3500, true);
-      }
+      const key = String(build.id);
+      const state = getToggleSyncState(likeSyncMap, key, build.liked, build.likesCount);
+      const nextLiked = !Boolean(build.liked);
+      build.liked = nextLiked;
+      build.likesCount = Math.max(0, Number(build.likesCount || 0) + (nextLiked ? 1 : -1));
+      applyLikeUi(build);
+      scheduleLikeSync(build, state);
     }
 
     // --- Content Safety Regex Filters (mirrors server validation) ---
@@ -901,32 +985,7 @@
       return null;
     }
 
-    async function toggleFavorite(buildId, showStarReveal = false) {
-      const build = findBuild(buildId);
-      if (!build) return;
-      const nextFav = !build.favorite;
-      if (currentUser) {
-        try {
-          const { ok, status, data } = await apiFetch(`/api/posts/${encodeURIComponent(build.id)}/favorite`, {
-            method: "POST",
-          });
-          if (status === 401) {
-            showToast("Sign in to save favorites to your account.");
-            openAuthModal();
-            return;
-          }
-          if (!ok) {
-            throw new Error((data && data.error) || `Failed to update favorite (${status})`);
-          }
-          build.favorite = typeof data.favorited === "boolean" ? data.favorited : nextFav;
-          if (typeof data.favorite_count === "number") build.favoriteCount = data.favorite_count;
-        } catch (err) {
-          showToast(err.message || "Could not update favorite.", null, null, 3500, true);
-          return;
-        }
-      } else {
-        build.favorite = nextFav;
-      }
+    function applyFavoriteUi(build, showStarReveal = false) {
       if (build.favorite) favoritesSet.add(build.url);
       else favoritesSet.delete(build.url);
       saveFavoritesSet();
@@ -937,8 +996,84 @@
       }
       renderBuilds();
       if (viewMode === "profile") renderProfile();
-      if (activeBuildId === build.id) renderDetail(build);
-      showToast(build.favorite ? "Added to favorites." : "Removed from favorites.");
+      if (activeBuildId && String(activeBuildId) === String(build.id)) renderDetail(build);
+    }
+
+    function scheduleFavoriteSync(build, state) {
+      clearTimeout(state.timer);
+      state.timer = setTimeout(async () => {
+        state.timer = null;
+        if (state.inFlight) {
+          scheduleFavoriteSync(build, state);
+          return;
+        }
+        const desired = Boolean(build.favorite);
+        // Skip API call if final state matches last synced server state
+        if (desired === state.synced) return;
+
+        state.inFlight = true;
+        try {
+          const { ok, status, data } = await apiFetch(`/api/posts/${encodeURIComponent(build.id)}/favorite`, {
+            method: "POST",
+            body: JSON.stringify({ active: desired }),
+          });
+          if (status === 401) {
+            build.favorite = state.synced;
+            build.favoriteCount = state.syncedCount;
+            applyFavoriteUi(build, false);
+            showToast("Sign in to save favorites to your account.");
+            openAuthModal();
+            return;
+          }
+          if (status === 429) {
+            build.favorite = state.synced;
+            build.favoriteCount = state.syncedCount;
+            applyFavoriteUi(build, false);
+            showToast((data && data.error) || "Too many requests. Please slow down.", null, null, 3500, true);
+            return;
+          }
+          if (!ok) {
+            throw new Error((data && data.error) || `Failed to update favorite (${status})`);
+          }
+          const serverFav = typeof data.favorited === "boolean" ? data.favorited : desired;
+          const serverCount = data.favorite_count ?? data.favoriteCount;
+          state.synced = serverFav;
+          state.syncedCount = typeof serverCount === "number" ? serverCount : Math.max(0, state.syncedCount + (serverFav ? 1 : -1));
+
+          if (Boolean(build.favorite) === desired) {
+            build.favorite = state.synced;
+            build.favoriteCount = state.syncedCount;
+            applyFavoriteUi(build, false);
+          } else {
+            scheduleFavoriteSync(build, state);
+          }
+        } catch (err) {
+          build.favorite = state.synced;
+          build.favoriteCount = state.syncedCount;
+          applyFavoriteUi(build, false);
+          showToast(err.message || "Could not update favorite.", null, null, 3500, true);
+        } finally {
+          state.inFlight = false;
+        }
+      }, TOGGLE_DEBOUNCE_MS);
+    }
+
+    function toggleFavorite(buildId, showStarReveal = false) {
+      const build = findBuild(buildId);
+      if (!build) return;
+      const key = String(build.id);
+      const state = getToggleSyncState(favSyncMap, key, build.favorite, build.favoriteCount);
+      const nextFav = !Boolean(build.favorite);
+      build.favorite = nextFav;
+      build.favoriteCount = Math.max(0, Number(build.favoriteCount || 0) + (nextFav ? 1 : -1));
+      applyFavoriteUi(build, showStarReveal);
+      if (currentUser) {
+        scheduleFavoriteSync(build, state);
+      } else {
+        state.synced = nextFav;
+        state.syncedCount = build.favoriteCount;
+      }
+      showToast(nextFav ? "Added to favorites." : "Removed from favorites.");
     }
 
     /* Sort + filter */

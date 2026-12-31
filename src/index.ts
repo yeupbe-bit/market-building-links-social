@@ -317,23 +317,133 @@ function ensureSchema(db: D1Database): Promise<void> {
   return schemaReady;
 }
 
+const POST_COLUMNS =
+  "id, user_id, build_id, url, title, author_name, image_url, tags, notes, status, like_count, favorite_count, report_count, created_at, updated_at";
+const P_POST_COLUMNS =
+  "p.id, p.user_id, p.build_id, p.url, p.title, p.author_name, p.image_url, p.tags, p.notes, p.status, p.like_count, p.favorite_count, p.report_count, p.created_at, p.updated_at";
+const MAX_JSON_BODY_BYTES = 16 * 1024; // 16 KB default body cap
+
+// Lightweight per-isolate rate limiter (best-effort; NOT shared across isolates/PoPs).
+// For globally consistent or durable limits, use Cloudflare Rate Limiting bindings or Durable Objects.
+interface RateLimitBucket {
+  count: number;
+  resetAt: number;
+  lastAt: number;
+}
+const rateLimitBuckets = new Map<string, RateLimitBucket>();
+let lastRateLimitPruneAt = 0;
+
+function getClientIp(request: Request): string {
+  const cfIp = request.headers.get("CF-Connecting-IP");
+  if (cfIp && cfIp.trim()) return cfIp.trim();
+  const xff = request.headers.get("X-Forwarded-For");
+  if (xff && xff.trim()) return xff.split(",")[0].trim();
+  return "unknown";
+}
+
+function pruneRateLimitBuckets(now: number): void {
+  if (now - lastRateLimitPruneAt < 60_000 && rateLimitBuckets.size < 2000) return;
+  lastRateLimitPruneAt = now;
+  for (const [key, bucket] of rateLimitBuckets.entries()) {
+    if (bucket.resetAt <= now) {
+      rateLimitBuckets.delete(key);
+    }
+  }
+}
+
+function checkRateLimit(
+  key: string,
+  maxRequests: number,
+  windowMs: number,
+  minCooldownMs = 0
+): { allowed: true } | { allowed: false; response: Response } {
+  const now = Date.now();
+  pruneRateLimitBuckets(now);
+
+  let bucket = rateLimitBuckets.get(key);
+  if (!bucket || bucket.resetAt <= now) {
+    bucket = { count: 0, resetAt: now + windowMs, lastAt: 0 };
+    rateLimitBuckets.set(key, bucket);
+  }
+
+  if (minCooldownMs > 0 && bucket.lastAt > 0 && now - bucket.lastAt < minCooldownMs) {
+    const retryAfterSec = Math.max(1, Math.ceil((minCooldownMs - (now - bucket.lastAt)) / 1000));
+    return {
+      allowed: false,
+      response: jsonResponse(
+        { error: "Too many requests. Please slow down." },
+        429,
+        { "Retry-After": String(retryAfterSec) }
+      ),
+    };
+  }
+
+  if (bucket.count >= maxRequests) {
+    const retryAfterSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+    return {
+      allowed: false,
+      response: jsonResponse(
+        { error: "Too many requests. Please try again shortly." },
+        429,
+        { "Retry-After": String(retryAfterSec) }
+      ),
+    };
+  }
+
+  bucket.count += 1;
+  bucket.lastAt = now;
+  return { allowed: true };
+}
+
 function jsonResponse(data: unknown, status = 200, headers?: HeadersInit): Response {
   const h = new Headers(headers);
   h.set("Content-Type", "application/json; charset=utf-8");
   return new Response(JSON.stringify(data), { status, headers: h });
 }
 
-function errorResponse(message: string, status = 400): Response {
-  return jsonResponse({ error: message }, status);
+function errorResponse(message: string, status = 400, headers?: HeadersInit): Response {
+  return jsonResponse({ error: message }, status, headers);
 }
 
-async function readJsonBody<T extends Record<string, unknown>>(request: Request): Promise<T | null> {
+async function readJsonBody<T extends Record<string, unknown>>(
+  request: Request,
+  maxBytes = MAX_JSON_BODY_BYTES
+): Promise<T | null> {
+  const clHeader = request.headers.get("Content-Length");
+  if (clHeader !== null) {
+    const cl = Number(clHeader);
+    if (Number.isFinite(cl) && cl > maxBytes) return null;
+  }
   try {
-    const data = await request.json();
+    const text = await request.text();
+    if (!text || !text.trim() || text.length > maxBytes) return null;
+    const data = JSON.parse(text);
     if (!data || typeof data !== "object" || Array.isArray(data)) return null;
     return data as T;
   } catch {
     return null;
+  }
+}
+
+async function readOptionalJsonBody<T extends Record<string, unknown>>(
+  request: Request,
+  maxBytes = 1024
+): Promise<{ ok: true; data: T | null } | { ok: false }> {
+  const clHeader = request.headers.get("Content-Length");
+  if (clHeader !== null) {
+    const cl = Number(clHeader);
+    if (Number.isFinite(cl) && cl > maxBytes) return { ok: false };
+    if (cl === 0) return { ok: true, data: null };
+  }
+  try {
+    const text = await request.text();
+    if (!text || !text.trim()) return { ok: true, data: null };
+    if (text.length > maxBytes) return { ok: false };
+    const data = JSON.parse(text);
+    if (!data || typeof data !== "object" || Array.isArray(data)) return { ok: false };
+    return { ok: true, data: data as T };
+  } catch {
+    return { ok: false };
   }
 }
 
@@ -1213,6 +1323,50 @@ function validateNotes(notes: string): string | null {
   return null;
 }
 
+function validatePostTags(tags: string[]): string | null {
+  if (tags.length > 10) {
+    return "A maximum of 10 tags is allowed.";
+  }
+  for (const tag of tags) {
+    if (tag.length > 32) {
+      return "Each tag must be 32 characters or fewer.";
+    }
+    if (/[\x00-\x1F\x7F]/.test(tag)) {
+      return "Tags contain invalid control characters.";
+    }
+    if (containsOffensiveLanguage(tag)) {
+      return "Tags contain prohibited or offensive language.";
+    }
+  }
+  return null;
+}
+
+function validatePostTitle(title: string): string | null {
+  if (title.length > 120) {
+    return "Title must be 120 characters or fewer.";
+  }
+  if (/[\x00-\x1F\x7F]/.test(title)) {
+    return "Title contains invalid control characters.";
+  }
+  if (containsOffensiveLanguage(title)) {
+    return "Title contains prohibited or offensive language.";
+  }
+  return null;
+}
+
+function validateReportDetails(details: string): string | null {
+  if (details.length > 500) {
+    return "Report details must be 500 characters or fewer.";
+  }
+  if (/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(details)) {
+    return "Report details contain invalid control characters.";
+  }
+  if (containsOffensiveLanguage(details)) {
+    return "Report details contain prohibited or offensive language.";
+  }
+  return null;
+}
+
 function formatPost(row: PostRow) {
   let parsedTags: string[] = [];
   try {
@@ -1874,7 +2028,7 @@ async function handleListPosts(request: Request, env: Env, url: URL): Promise<Re
 
     const pivot = randomIntInclusive(bounds.min_id, bounds.max_id);
     const firstBatch = await env.DB.prepare(
-      `SELECT p.*, u.username,
+      `SELECT ${P_POST_COLUMNS}, u.username,
               EXISTS(SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = ?) AS liked_by_me,
               EXISTS(SELECT 1 FROM post_favorites pf WHERE pf.post_id = p.id AND pf.user_id = ?) AS favorited_by_me
        FROM posts p
@@ -1890,7 +2044,7 @@ async function handleListPosts(request: Request, env: Env, url: URL): Promise<Re
     if (rows.length < limit) {
       const remaining = limit - rows.length;
       const wrapBatch = await env.DB.prepare(
-        `SELECT p.*, u.username,
+        `SELECT ${P_POST_COLUMNS}, u.username,
                 EXISTS(SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = ?) AS liked_by_me,
                 EXISTS(SELECT 1 FROM post_favorites pf WHERE pf.post_id = p.id AND pf.user_id = ?) AS favorited_by_me
          FROM posts p
@@ -1936,7 +2090,7 @@ async function handleListPosts(request: Request, env: Env, url: URL): Promise<Re
   const safePage = Math.floor(safeOffset / limit) + 1;
 
   const result = await env.DB.prepare(
-    `SELECT p.*, u.username,
+    `SELECT ${P_POST_COLUMNS}, u.username,
             EXISTS(SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = ?) AS liked_by_me,
             EXISTS(SELECT 1 FROM post_favorites pf WHERE pf.post_id = p.id AND pf.user_id = ?) AS favorited_by_me
      FROM posts p
@@ -1970,7 +2124,7 @@ async function handleGetPost(request: Request, env: Env, postIdStr: string): Pro
   const viewerId = currentUser ? currentUser.id : -1;
 
   const row = await env.DB.prepare(
-    `SELECT p.*, u.username,
+    `SELECT ${P_POST_COLUMNS}, u.username,
             EXISTS(SELECT 1 FROM post_likes pl WHERE pl.post_id = p.id AND pl.user_id = ?) AS liked_by_me,
             EXISTS(SELECT 1 FROM post_favorites pf WHERE pf.post_id = p.id AND pf.user_id = ?) AS favorited_by_me
      FROM posts p
@@ -2048,7 +2202,9 @@ async function handleRefreshPost(request: Request, env: Env, postIdStr: string):
     return errorResponse("Invalid post ID.", 400);
   }
 
-  const existing = await env.DB.prepare("SELECT * FROM posts WHERE id = ?")
+  const existing = await env.DB.prepare(
+    `SELECT ${POST_COLUMNS} FROM posts WHERE id = ? LIMIT 1`
+  )
     .bind(postId)
     .first<PostRow>();
   if (!existing || existing.status === "removed") {
@@ -2073,7 +2229,7 @@ async function handleRefreshPost(request: Request, env: Env, postIdStr: string):
     `UPDATE posts
      SET title = ?, author_name = ?, image_url = ?, updated_at = unixepoch()
      WHERE id = ?
-     RETURNING *`
+     RETURNING ${POST_COLUMNS}`
   )
     .bind(result.meta.title, result.meta.author, result.meta.imageUrl, postId)
     .first<PostRow>();
@@ -2123,9 +2279,27 @@ async function handleCreatePost(request: Request, env: Env): Promise<Response> {
     return errorResponse("Only staticshiftracing.com/b/<id>/ URLs are allowed.", 400);
   }
 
+  if (!Array.isArray(body.tags)) {
+    return errorResponse("Tags must be an array.", 400);
+  }
   const sanitizedTags = sanitizeTags(body.tags);
+  const tagsError = validatePostTags(sanitizedTags);
+  if (tagsError) {
+    return errorResponse(tagsError, 400);
+  }
   if (!hasCarTag(sanitizedTags)) {
     return errorResponse("A Car category tag is required when submitting a build.", 400);
+  }
+
+  const notes = String(body.notes ?? "").trim().slice(0, 500);
+  const notesError = validateNotes(notes);
+  if (notesError) {
+    return errorResponse(notesError, 400);
+  }
+
+  if (body.title !== undefined) {
+    const rawTitleError = validatePostTitle(String(body.title ?? "").trim().slice(0, 120));
+    if (rawTitleError) return errorResponse(rawTitleError, 400);
   }
 
   // Check if this normalized buildId already exists in posts before scraping
@@ -2163,17 +2337,12 @@ async function handleCreatePost(request: Request, env: Env): Promise<Response> {
   const authorName = meta.author || String(body.author_name ?? "").trim().slice(0, 80);
   const imageUrl = meta.imageUrl || sanitizeHttpUrl(body.image_url);
   const tags = JSON.stringify(sanitizedTags);
-  const notes = String(body.notes ?? "").trim().slice(0, 500);
-  const notesError = validateNotes(notes);
-  if (notesError) {
-    return errorResponse(notesError, 400);
-  }
 
   try {
     const inserted = await env.DB.prepare(
       `INSERT INTO posts (user_id, build_id, url, title, author_name, image_url, tags, notes)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       RETURNING *`
+       RETURNING ${POST_COLUMNS}`
     )
       .bind(user.id, parsedUrl.buildId, parsedUrl.url, title, authorName, imageUrl, tags, notes)
       .first<PostRow>();
@@ -2209,7 +2378,36 @@ async function handleUpdatePost(request: Request, env: Env, postIdStr: string): 
     return errorResponse("Invalid post ID.", 400);
   }
 
-  const existing = await env.DB.prepare("SELECT * FROM posts WHERE id = ?")
+  const body = await readJsonBody<{
+    title?: unknown;
+    author_name?: unknown;
+    image_url?: unknown;
+    tags?: unknown;
+    notes?: unknown;
+  }>(request);
+  if (!body) return errorResponse("Invalid JSON body.", 400);
+
+  if (body.title !== undefined) {
+    const titleError = validatePostTitle(String(body.title ?? "").trim().slice(0, 120));
+    if (titleError) return errorResponse(titleError, 400);
+  }
+  let sanitizedNextTags: string[] | null = null;
+  if (body.tags !== undefined) {
+    if (!Array.isArray(body.tags)) {
+      return errorResponse("Tags must be an array.", 400);
+    }
+    sanitizedNextTags = sanitizeTags(body.tags);
+    const tagsError = validatePostTags(sanitizedNextTags);
+    if (tagsError) return errorResponse(tagsError, 400);
+  }
+  if (body.notes !== undefined) {
+    const notesError = validateNotes(String(body.notes ?? "").trim().slice(0, 500));
+    if (notesError) return errorResponse(notesError, 400);
+  }
+
+  const existing = await env.DB.prepare(
+    `SELECT ${POST_COLUMNS} FROM posts WHERE id = ? LIMIT 1`
+  )
     .bind(postId)
     .first<PostRow>();
   if (!existing || existing.status === "removed") {
@@ -2220,15 +2418,6 @@ async function handleUpdatePost(request: Request, env: Env, postIdStr: string): 
     return errorResponse("You can only edit your own builds.", 403);
   }
 
-  const body = await readJsonBody<{
-    title?: unknown;
-    author_name?: unknown;
-    image_url?: unknown;
-    tags?: unknown;
-    notes?: unknown;
-  }>(request);
-  if (!body) return errorResponse("Invalid JSON body.", 400);
-
   const title =
     body.title !== undefined ? String(body.title ?? "").trim().slice(0, 120) : existing.title;
   const authorName =
@@ -2237,22 +2426,15 @@ async function handleUpdatePost(request: Request, env: Env, postIdStr: string): 
       : existing.author_name;
   const imageUrl =
     body.image_url !== undefined ? sanitizeHttpUrl(body.image_url) : existing.image_url;
-  const tags =
-    body.tags !== undefined ? JSON.stringify(sanitizeTags(body.tags)) : existing.tags;
+  const tags = sanitizedNextTags !== null ? JSON.stringify(sanitizedNextTags) : existing.tags;
   const notes =
     body.notes !== undefined ? String(body.notes ?? "").trim().slice(0, 500) : existing.notes;
-  if (body.notes !== undefined) {
-    const notesError = validateNotes(notes);
-    if (notesError) {
-      return errorResponse(notesError, 400);
-    }
-  }
 
   const updated = await env.DB.prepare(
     `UPDATE posts
      SET title = ?, author_name = ?, image_url = ?, tags = ?, notes = ?, updated_at = unixepoch()
      WHERE id = ?
-     RETURNING *`
+     RETURNING ${POST_COLUMNS}`
   )
     .bind(title, authorName, imageUrl, tags, notes, postId)
     .first<PostRow>();
@@ -2321,9 +2503,27 @@ async function handleToggleLike(request: Request, env: Env, postIdStr: string): 
     return errorResponse("Invalid post ID.", 400);
   }
 
-  const post = await env.DB.prepare("SELECT id, user_id, status FROM posts WHERE id = ?")
+  // Per-user burst cooldown + per-minute limit (per-isolate best-effort)
+  const rlBurst = checkRateLimit(`like:user:${user.id}:post:${postId}`, 20, 60_000, 350);
+  if (!rlBurst.allowed) return rlBurst.response;
+  const rlUser = checkRateLimit(`like:user:${user.id}`, 30, 60_000);
+  if (!rlUser.allowed) return rlUser.response;
+
+  const parsedBody = await readOptionalJsonBody<{ active?: unknown }>(request);
+  if (!parsedBody.ok) {
+    return errorResponse("Invalid or oversized JSON body.", 400);
+  }
+  const hasExplicitState =
+    parsedBody.data !== null && Object.prototype.hasOwnProperty.call(parsedBody.data, "active");
+  if (hasExplicitState && typeof parsedBody.data!.active !== "boolean") {
+    return errorResponse("Invalid active state. Expected boolean.", 400);
+  }
+
+  const post = await env.DB.prepare(
+    "SELECT id, user_id, status, like_count FROM posts WHERE id = ? LIMIT 1"
+  )
     .bind(postId)
-    .first<{ id: number; user_id: number; status: string }>();
+    .first<{ id: number; user_id: number; status: string; like_count: number }>();
 
   if (!post || post.status !== "active") {
     return errorResponse("Post not found.", 404);
@@ -2335,49 +2535,54 @@ async function handleToggleLike(request: Request, env: Env, postIdStr: string): 
   const now = Math.floor(Date.now() / 1000);
 
   try {
-    const existingLike = await env.DB.prepare(
-      "SELECT 1 AS liked FROM post_likes WHERE user_id = ? AND post_id = ?"
-    )
-      .bind(user.id, postId)
-      .first<{ liked: number }>();
-
-    const shouldLike = !existingLike;
+    let shouldLike: boolean;
+    if (hasExplicitState) {
+      shouldLike = parsedBody.data!.active as boolean;
+    } else {
+      // Legacy toggle fallback when caller omits explicit { active }
+      const existingLike = await env.DB.prepare(
+        "SELECT 1 AS liked FROM post_likes WHERE user_id = ? AND post_id = ? LIMIT 1"
+      )
+        .bind(user.id, postId)
+        .first<{ liked: number }>();
+      shouldLike = !existingLike;
+    }
 
     const statements = shouldLike
       ? [
-          env.DB.prepare("INSERT OR IGNORE INTO post_likes (user_id, post_id) VALUES (?, ?)").bind(
-            user.id,
-            postId
-          ),
           env.DB.prepare(
             `UPDATE posts
-             SET like_count = (SELECT COUNT(*) FROM post_likes WHERE post_id = ?),
+             SET like_count = like_count + 1,
                  updated_at = ?
-             WHERE id = ?`
-          ).bind(postId, now, postId),
-          env.DB.prepare("SELECT like_count FROM posts WHERE id = ?").bind(postId),
+             WHERE id = ? AND status = 'active' AND user_id != ?
+               AND NOT EXISTS (SELECT 1 FROM post_likes WHERE user_id = ? AND post_id = ?)
+             RETURNING like_count`
+          ).bind(now, postId, user.id, user.id, postId),
+          env.DB.prepare(
+            "INSERT OR IGNORE INTO post_likes (user_id, post_id) VALUES (?, ?)"
+          ).bind(user.id, postId),
         ]
       : [
-          env.DB.prepare("DELETE FROM post_likes WHERE user_id = ? AND post_id = ?").bind(
-            user.id,
-            postId
-          ),
           env.DB.prepare(
             `UPDATE posts
-             SET like_count = (SELECT COUNT(*) FROM post_likes WHERE post_id = ?),
+             SET like_count = CASE WHEN like_count > 0 THEN like_count - 1 ELSE 0 END,
                  updated_at = ?
-             WHERE id = ?`
-          ).bind(postId, now, postId),
-          env.DB.prepare("SELECT like_count FROM posts WHERE id = ?").bind(postId),
+             WHERE id = ? AND status = 'active' AND user_id != ?
+               AND EXISTS (SELECT 1 FROM post_likes WHERE user_id = ? AND post_id = ?)
+             RETURNING like_count`
+          ).bind(now, postId, user.id, user.id, postId),
+          env.DB.prepare(
+            "DELETE FROM post_likes WHERE user_id = ? AND post_id = ?"
+          ).bind(user.id, postId),
         ];
 
     const batchResults = await env.DB.batch(statements);
-    const countRow = batchResults[2]?.results?.[0] as { like_count: number } | undefined;
+    const updatedRow = batchResults[0]?.results?.[0] as { like_count: number } | undefined;
 
     return jsonResponse({
       post_id: postId,
       liked: shouldLike,
-      like_count: countRow?.like_count ?? 0,
+      like_count: updatedRow ? updatedRow.like_count : Number(post.like_count ?? 0),
     });
   } catch (err) {
     console.error("handleToggleLike failed:", { postId, userId: user.id, error: err });
@@ -2394,9 +2599,27 @@ async function handleToggleFavorite(request: Request, env: Env, postIdStr: strin
     return errorResponse("Invalid post ID.", 400);
   }
 
-  const post = await env.DB.prepare("SELECT id, status FROM posts WHERE id = ?")
+  // Per-user burst cooldown + per-minute limit (per-isolate best-effort)
+  const rlBurst = checkRateLimit(`fav:user:${user.id}:post:${postId}`, 20, 60_000, 350);
+  if (!rlBurst.allowed) return rlBurst.response;
+  const rlUser = checkRateLimit(`fav:user:${user.id}`, 30, 60_000);
+  if (!rlUser.allowed) return rlUser.response;
+
+  const parsedBody = await readOptionalJsonBody<{ active?: unknown }>(request);
+  if (!parsedBody.ok) {
+    return errorResponse("Invalid or oversized JSON body.", 400);
+  }
+  const hasExplicitState =
+    parsedBody.data !== null && Object.prototype.hasOwnProperty.call(parsedBody.data, "active");
+  if (hasExplicitState && typeof parsedBody.data!.active !== "boolean") {
+    return errorResponse("Invalid active state. Expected boolean.", 400);
+  }
+
+  const post = await env.DB.prepare(
+    "SELECT id, status, favorite_count FROM posts WHERE id = ? LIMIT 1"
+  )
     .bind(postId)
-    .first<{ id: number; status: string }>();
+    .first<{ id: number; status: string; favorite_count: number }>();
 
   if (!post || post.status !== "active") {
     return errorResponse("Post not found.", 404);
@@ -2405,49 +2628,54 @@ async function handleToggleFavorite(request: Request, env: Env, postIdStr: strin
   const now = Math.floor(Date.now() / 1000);
 
   try {
-    const existingFav = await env.DB.prepare(
-      "SELECT 1 AS favorited FROM post_favorites WHERE user_id = ? AND post_id = ?"
-    )
-      .bind(user.id, postId)
-      .first<{ favorited: number }>();
-
-    const shouldFavorite = !existingFav;
+    let shouldFavorite: boolean;
+    if (hasExplicitState) {
+      shouldFavorite = parsedBody.data!.active as boolean;
+    } else {
+      // Legacy toggle fallback when caller omits explicit { active }
+      const existingFav = await env.DB.prepare(
+        "SELECT 1 AS favorited FROM post_favorites WHERE user_id = ? AND post_id = ? LIMIT 1"
+      )
+        .bind(user.id, postId)
+        .first<{ favorited: number }>();
+      shouldFavorite = !existingFav;
+    }
 
     const statements = shouldFavorite
       ? [
-          env.DB.prepare("INSERT OR IGNORE INTO post_favorites (user_id, post_id) VALUES (?, ?)").bind(
-            user.id,
-            postId
-          ),
           env.DB.prepare(
             `UPDATE posts
-             SET favorite_count = (SELECT COUNT(*) FROM post_favorites WHERE post_id = ?),
+             SET favorite_count = favorite_count + 1,
                  updated_at = ?
-             WHERE id = ?`
-          ).bind(postId, now, postId),
-          env.DB.prepare("SELECT favorite_count FROM posts WHERE id = ?").bind(postId),
+             WHERE id = ? AND status = 'active'
+               AND NOT EXISTS (SELECT 1 FROM post_favorites WHERE user_id = ? AND post_id = ?)
+             RETURNING favorite_count`
+          ).bind(now, postId, user.id, postId),
+          env.DB.prepare(
+            "INSERT OR IGNORE INTO post_favorites (user_id, post_id) VALUES (?, ?)"
+          ).bind(user.id, postId),
         ]
       : [
-          env.DB.prepare("DELETE FROM post_favorites WHERE user_id = ? AND post_id = ?").bind(
-            user.id,
-            postId
-          ),
           env.DB.prepare(
             `UPDATE posts
-             SET favorite_count = (SELECT COUNT(*) FROM post_favorites WHERE post_id = ?),
+             SET favorite_count = CASE WHEN favorite_count > 0 THEN favorite_count - 1 ELSE 0 END,
                  updated_at = ?
-             WHERE id = ?`
-          ).bind(postId, now, postId),
-          env.DB.prepare("SELECT favorite_count FROM posts WHERE id = ?").bind(postId),
+             WHERE id = ? AND status = 'active'
+               AND EXISTS (SELECT 1 FROM post_favorites WHERE user_id = ? AND post_id = ?)
+             RETURNING favorite_count`
+          ).bind(now, postId, user.id, postId),
+          env.DB.prepare(
+            "DELETE FROM post_favorites WHERE user_id = ? AND post_id = ?"
+          ).bind(user.id, postId),
         ];
 
     const batchResults = await env.DB.batch(statements);
-    const countRow = batchResults[2]?.results?.[0] as { favorite_count: number } | undefined;
+    const updatedRow = batchResults[0]?.results?.[0] as { favorite_count: number } | undefined;
 
     return jsonResponse({
       post_id: postId,
       favorited: shouldFavorite,
-      favorite_count: countRow?.favorite_count ?? 0,
+      favorite_count: updatedRow ? updatedRow.favorite_count : Number(post.favorite_count ?? 0),
     });
   } catch (err) {
     console.error("handleToggleFavorite failed:", { postId, userId: user.id, error: err });
@@ -2501,13 +2729,16 @@ async function handleCreateReport(request: Request, env: Env): Promise<Response>
   const user = await getAuthenticatedUser(request, env);
   if (!user) return errorResponse("Authentication required.", 401);
 
+  const rlReport = checkRateLimit(`report:user:${user.id}`, 6, 60_000, 2000);
+  if (!rlReport.allowed) return rlReport.response;
+
   const body = await readJsonBody<{
     post_id?: unknown;
     postId?: unknown;
     reason?: unknown;
     details?: unknown;
-  }>(request);
-  if (!body) return errorResponse("Invalid JSON body.", 400);
+  }>(request, 4096);
+  if (!body) return errorResponse("Invalid or oversized JSON body.", 400);
 
   const postId = Number(body.post_id ?? body.postId);
   if (!Number.isInteger(postId) || postId <= 0) {
@@ -2524,8 +2755,12 @@ async function handleCreateReport(request: Request, env: Env): Promise<Response>
   }
 
   const details = String(body.details ?? "").trim().slice(0, 500);
+  const detailsError = validateReportDetails(details);
+  if (detailsError) {
+    return errorResponse(detailsError, 400);
+  }
 
-  const post = await env.DB.prepare("SELECT id, status FROM posts WHERE id = ?")
+  const post = await env.DB.prepare("SELECT id, status FROM posts WHERE id = ? LIMIT 1")
     .bind(postId)
     .first<{ id: number; status: string }>();
 
@@ -2539,28 +2774,31 @@ async function handleCreateReport(request: Request, env: Env): Promise<Response>
   const storedCustomReason = useLegacyFallback ? reason : "";
 
   try {
-    const batchResults = await env.DB.batch([
-      env.DB.prepare(
-        "INSERT INTO reports (post_id, reporter_id, reason, custom_reason, details) VALUES (?, ?, ?, ?, ?)"
-      ).bind(postId, user.id, storedReason, storedCustomReason, details),
-      env.DB.prepare(
-        `UPDATE posts
-         SET report_count = (SELECT COUNT(*) FROM reports WHERE post_id = ? AND status = 'open'),
-             status = CASE
-               WHEN status = 'active'
-                AND (SELECT COUNT(*) FROM reports WHERE post_id = ? AND status = 'open') >= ?
-               THEN 'quarantined'
-               ELSE status
-             END,
-             updated_at = unixepoch()
-         WHERE id = ?`
-      ).bind(postId, postId, REPORT_QUARANTINE_THRESHOLD, postId),
-      env.DB.prepare("SELECT id, status, report_count FROM posts WHERE id = ?").bind(postId),
-    ]);
+    // Deduplicate repeat reports atomically without triggering constraint errors or extra SELECTs
+    const insertRes = await env.DB.prepare(
+      "INSERT OR IGNORE INTO reports (post_id, reporter_id, reason, custom_reason, details) VALUES (?, ?, ?, ?, ?)"
+    )
+      .bind(postId, user.id, storedReason, storedCustomReason, details)
+      .run();
 
-    const updatedPost = batchResults[2]?.results?.[0] as
-      | { id: number; status: string; report_count: number }
-      | undefined;
+    if (!insertRes.meta || insertRes.meta.changes === 0) {
+      return errorResponse("You have already reported this post.", 409);
+    }
+
+    const updatedPost = await env.DB.prepare(
+      `UPDATE posts
+       SET report_count = report_count + 1,
+           status = CASE
+             WHEN status = 'active' AND report_count + 1 >= ?
+             THEN 'quarantined'
+             ELSE status
+           END,
+           updated_at = unixepoch()
+       WHERE id = ?
+       RETURNING id, status, report_count`
+    )
+      .bind(REPORT_QUARANTINE_THRESHOLD, postId)
+      .first<{ id: number; status: string; report_count: number }>();
 
     return jsonResponse(
       {
@@ -2572,10 +2810,7 @@ async function handleCreateReport(request: Request, env: Env): Promise<Response>
       201
     );
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "";
-    if (msg.includes("UNIQUE")) {
-      return errorResponse("You have already reported this post.", 409);
-    }
+    console.error("handleCreateReport failed:", { postId, userId: user.id, error: err });
     return errorResponse("Failed to submit report.", 500);
   }
 }
@@ -2819,13 +3054,13 @@ async function handleAdminAction(request: Request, env: Env): Promise<Response> 
       if (!report) return errorResponse("Report not found.", 404);
 
       await env.DB.batch([
-        env.DB.prepare("UPDATE reports SET status = 'dismissed' WHERE id = ?").bind(reportId),
         env.DB.prepare(
           `UPDATE posts
-           SET report_count = (SELECT COUNT(*) FROM reports WHERE post_id = ? AND status = 'open'),
+           SET report_count = CASE WHEN report_count > 0 THEN report_count - 1 ELSE 0 END,
                updated_at = unixepoch()
-           WHERE id = ?`
-        ).bind(report.post_id, report.post_id),
+           WHERE id = ? AND EXISTS (SELECT 1 FROM reports WHERE id = ? AND status = 'open')`
+        ).bind(report.post_id, reportId),
+        env.DB.prepare("UPDATE reports SET status = 'dismissed' WHERE id = ? AND status = 'open'").bind(reportId),
         env.DB.prepare(
           `INSERT INTO moderation_actions (admin_id, action, post_id, target_user_id, report_id, notes)
            VALUES (?, 'dismiss', ?, NULL, ?, ?)`
@@ -3016,6 +3251,48 @@ export default {
     }
 
     try {
+      // Pre-D1 payload size cap for mutating API requests
+      if (method === "POST" || method === "PUT" || method === "PATCH") {
+        const clHeader = request.headers.get("Content-Length");
+        if (clHeader !== null) {
+          const cl = Number(clHeader);
+          if (Number.isFinite(cl) && cl > MAX_JSON_BODY_BYTES) {
+            return errorResponse("Request body too large.", 413);
+          }
+        }
+      }
+
+      // Lightweight per-isolate IP rate limiting BEFORE touching D1.
+      // NOTE: Per-isolate memory resets on cold starts and is not shared across PoPs.
+      const ip = getClientIp(request);
+      if (path === "/api/auth/register" || path === "/api/auth/forgot" || path === "/api/auth/email/request-code") {
+        if (method === "POST") {
+          const rl = checkRateLimit(`ip:${ip}:auth-strict:${path}`, 5, 60_000, 1500);
+          if (!rl.allowed) return rl.response;
+        }
+      } else if (path.startsWith("/api/auth/") && method === "POST") {
+        const rl = checkRateLimit(`ip:${ip}:auth:${path}`, 12, 60_000, 300);
+        if (!rl.allowed) return rl.response;
+      } else if (path === "/api/reports" && method === "POST") {
+        const rl = checkRateLimit(`ip:${ip}:reports`, 8, 60_000, 1500);
+        if (!rl.allowed) return rl.response;
+      } else if (/^\/api\/posts\/\d+\/(like|favorite)$/.test(path) && method === "POST") {
+        const rl = checkRateLimit(`ip:${ip}:toggle:${path}`, 30, 60_000, 300);
+        if (!rl.allowed) return rl.response;
+      } else if (path === "/api/posts" && method === "POST") {
+        const rl = checkRateLimit(`ip:${ip}:post-create`, 20, 60_000, 250);
+        if (!rl.allowed) return rl.response;
+      } else if (/^\/api\/posts\/\d+(?:\/refresh)?$/.test(path) && (method === "PATCH" || method === "PUT" || method === "DELETE" || method === "POST")) {
+        const rl = checkRateLimit(`ip:${ip}:post-write`, 15, 60_000, 300);
+        if (!rl.allowed) return rl.response;
+      } else if (path === "/api/scrape" && method === "GET") {
+        const rl = checkRateLimit(`ip:${ip}:scrape`, 15, 60_000, 300);
+        if (!rl.allowed) return rl.response;
+      } else if (path === "/api/admin/actions" && method === "POST") {
+        const rl = checkRateLimit(`ip:${ip}:admin`, 30, 60_000, 200);
+        if (!rl.allowed) return rl.response;
+      }
+
       await ensureSchema(env.DB);
 
       // Auth routes
