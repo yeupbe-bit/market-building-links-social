@@ -2390,12 +2390,26 @@
     }
     .hub-user-actions {
       display: flex;
-      flex-wrap: wrap;
+      align-items: center;
       gap: 6px;
+      margin-top: 8px;
     }
     .hub-user-actions > button {
-      flex: 1 1 auto;
+      flex: 1 1 0;
+      min-width: 0;
+      height: 36px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
       justify-content: center;
+    }
+    .hub-icon-btn[hidden] {
+      display: none !important;
+    }
+    .hub-icon-btn svg {
+      width: 17px;
+      height: 17px;
+      flex-shrink: 0;
     }
     .hub-notif-section {
       display: flex;

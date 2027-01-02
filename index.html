@@ -110,33 +110,25 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
                 </div>
                 <p id="hubUserEmail" class="hub-user-email"></p>
               </div>
-              <div class="hub-user-actions">
-                <button id="hubProfileBtn" type="button" class="btn-outline btn-compact btn-with-icon">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="8" r="4"/></svg>
-                  <span>Profile</span>
-                </button>
-                <button id="menuAdmin" type="button" class="btn-admin btn-compact btn-with-icon" hidden>
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4v5c0 5-3.5 8.5-8 9-4.5-.5-8-4-8-9V7l8-4z"/></svg>
-                  <span>Admin</span>
-                </button>
-                <button id="hubLogoutBtn" type="button" class="btn-danger btn-compact btn-with-icon">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
-                  <span>Sign Out</span>
-                </button>
-              </div>
+            </div>
+            <div class="hub-user-actions" role="group" aria-label="Account and quick actions">
+              <button id="hubProfileBtn" type="button" class="btn-outline btn-compact hub-icon-btn" aria-label="Profile" title="Profile" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="8" r="4"/></svg>
+              </button>
+              <button id="menuRandom" type="button" class="btn-outline btn-compact hub-icon-btn" aria-label="Open random build" title="Open Random Build">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M16 3h5v5"/><path d="M4 20 21 3"/>
+                  <path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>
+                </svg>
+              </button>
+              <button id="menuAdmin" type="button" class="btn-admin btn-compact hub-icon-btn" aria-label="Admin panel" title="Admin Panel" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 4v5c0 5-3.5 8.5-8 9-4.5-.5-8-4-8-9V7l8-4z"/></svg>
+              </button>
+              <button id="hubLogoutBtn" type="button" class="btn-danger btn-compact hub-icon-btn" aria-label="Sign out" title="Sign Out" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
+              </button>
             </div>
           </div>
-
-          <div class="menu-sep"></div>
-
-          <button class="menu-item" id="menuRandom" type="button">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
-                 stroke-linecap="round" stroke-linejoin="round">
-              <path d="M16 3h5v5"/><path d="M4 20 21 3"/>
-              <path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>
-            </svg>
-            Open Random Build
-          </button>
 
           <div class="menu-sep"></div>
 

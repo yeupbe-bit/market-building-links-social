@@ -2451,6 +2451,8 @@
       if (profileAdminBtn) profileAdminBtn.hidden = !(activeProfileIsSelf && admin);
       if (hubSignedOut) hubSignedOut.hidden = signedIn;
       if (hubSignedIn) hubSignedIn.hidden = !signedIn;
+      if (hubProfileBtn) hubProfileBtn.hidden = !signedIn;
+      if (hubLogoutBtn) hubLogoutBtn.hidden = !signedIn;
       authLoggedOutView.hidden = signedIn;
       authLoggedInView.hidden = !signedIn;
       if (signedIn) {
@@ -3195,7 +3197,7 @@
 
     if (hubSignInBtn) hubSignInBtn.addEventListener("click", () => { closeMenu(); openAuthModal(); });
     if (hubProfileBtn) hubProfileBtn.addEventListener("click", () => { closeMenu(); openProfileView(); });
-    if (hubLogoutBtn) hubLogoutBtn.addEventListener("click", () => { closeMenu(); performLogout(); });
+    if (hubLogoutBtn) hubLogoutBtn.addEventListener("click", () => { closeMenu(); openLogoutConfirm(accountBtn); });
     authCloseBtn.addEventListener("click", closeAuthModal);
     authModal.addEventListener("click", (e) => { if (e.target === authModal) closeAuthModal(); });
     authTabLogin.addEventListener("click", () => setAuthMode("login"));
@@ -3457,11 +3459,20 @@
       showToast("Signed out.");
       loadPostsFromApi();
     }
-    logoutBtn.addEventListener("click", performLogout);
+    function openLogoutConfirm(opener) {
+      openConfirm({
+        title: "Sign out?",
+        text: "You will need to sign in again to post builds, like, save, or see notifications.",
+        okLabel: "Sign out",
+        opener,
+        onConfirm: () => performLogout(),
+      });
+    }
+    logoutBtn.addEventListener("click", () => openLogoutConfirm(logoutBtn));
     if (profileBackBtn) profileBackBtn.addEventListener("click", closeProfileView);
     if (profileAddBtn) profileAddBtn.addEventListener("click", openAddModal);
     if (profileAdminBtn) profileAdminBtn.addEventListener("click", openAdminModal);
-    if (profileLogoutBtn) profileLogoutBtn.addEventListener("click", performLogout);
+    if (profileLogoutBtn) profileLogoutBtn.addEventListener("click", () => openLogoutConfirm(profileLogoutBtn));
 
     function selectFeedSort(mode) {
       sortMode = mode;
