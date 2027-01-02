@@ -1666,18 +1666,19 @@
       modalLikeBtn.title = build.liked ? "Unlike" : "Like";
       modalLikeCount.textContent = String(likeCount);
 
-      const canModify = !!(currentUser && (isAdminUser() || (build.userId != null && Number(build.userId) === Number(currentUser.id))));
-      modalEditBtn.hidden = !canModify;
-      if (modalRefreshBtn) modalRefreshBtn.hidden = !canModify;
-      modalDeleteBtn.hidden = !canModify;
+      const showAdmin = isAdminUser();
+      const isOwner = !!(currentUser && build.userId != null && Number(build.userId) === Number(currentUser.id));
+      const showOwnerActions = isOwner && !showAdmin;
+      modalEditBtn.hidden = !showOwnerActions;
+      if (modalRefreshBtn) modalRefreshBtn.hidden = !showOwnerActions;
+      modalDeleteBtn.hidden = !showOwnerActions;
       if (modalAdminWrap) {
-        const showAdmin = isAdminUser();
         modalAdminWrap.hidden = !showAdmin;
         closeAdminPostMenu();
         if (modalAdminBanBtn) {
           const canBan = showAdmin && build.userId != null && Number(build.userId) !== Number(currentUser.id);
           modalAdminBanBtn.disabled = !canBan;
-          modalAdminBanBtn.title = canBan ? "Ban this post's user" : "Cannot ban this user";
+          modalAdminBanBtn.title = canBan ? "Ban user" : "Cannot ban this user";
         }
       }
     }

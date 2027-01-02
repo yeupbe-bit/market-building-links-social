@@ -369,10 +369,18 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
             </button>
             <div id="modalAdminMenu" class="modal-admin-menu" role="menu" hidden>
-              <button id="modalAdminEditBtn" type="button" role="menuitem">Edit post</button>
-              <button id="modalAdminDeleteBtn" type="button" role="menuitem" class="danger-item">Delete post…</button>
-              <button id="modalAdminBanBtn" type="button" role="menuitem" class="danger-item">Ban user…</button>
-              <button id="modalAdminRefreshBtn" type="button" role="menuitem">Refresh image</button>
+              <button id="modalAdminEditBtn" type="button" role="menuitem" class="modal-icon-btn outline" aria-label="Edit post" title="Edit post">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l4.5-1 10.2-10.2a2.1 2.1 0 0 0-3-3L5.5 16z"/><path d="M14.5 6.5l3 3"/></svg>
+              </button>
+              <button id="modalAdminRefreshBtn" type="button" role="menuitem" class="modal-icon-btn outline" aria-label="Refresh image" title="Refresh image">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+              </button>
+              <button id="modalAdminBanBtn" type="button" role="menuitem" class="modal-icon-btn danger" aria-label="Ban user" title="Ban user">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m4.9 4.9 14.2 14.2"/></svg>
+              </button>
+              <button id="modalAdminDeleteBtn" type="button" role="menuitem" class="modal-icon-btn danger" aria-label="Delete post" title="Delete post">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+              </button>
             </div>
           </div>
         </div>
