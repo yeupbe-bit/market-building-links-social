@@ -2397,15 +2397,9 @@
       display: none !important;
     }
     .admin-post-btn {
-      width: auto !important;
-      padding: 0 11px !important;
-      gap: 6px;
       display: inline-flex;
       align-items: center;
-      font-size: 0.72rem;
-      font-weight: 800;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
+      justify-content: center;
       background: rgba(245, 158, 11, 0.16);
       border: 1px solid rgba(245, 158, 11, 0.55);
       color: #fcd34d;
@@ -2415,19 +2409,31 @@
       border-color: #fbbf24;
     }
     .modal-admin-menu {
-      position: absolute;
-      right: 0;
-      bottom: calc(100% + 8px);
-      min-width: 170px;
+      position: fixed;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      width: min(260px, calc(100vw - 32px));
       background: #0d1620;
       border: 1px solid rgba(245, 158, 11, 0.45);
       border-radius: var(--radius-control);
-      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
-      padding: 6px;
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.72);
+      padding: 8px;
       display: flex;
       flex-direction: column;
-      gap: 2px;
-      z-index: 60;
+      gap: 4px;
+      z-index: 120;
+    }
+    @media (min-width: 641px) {
+      .modal-admin-menu {
+        position: absolute;
+        left: auto;
+        top: auto;
+        right: 0;
+        bottom: calc(100% + 8px);
+        transform: none;
+        width: 190px;
+      }
     }
     .modal-admin-menu[hidden] {
       display: none !important;
