@@ -206,9 +206,16 @@
     const accountBtn    = document.getElementById("accountBtn");
     const accountLabel  = document.getElementById("accountLabel");
     const addBuildBtn   = document.getElementById("addBuildBtn");
-    const menuBtn       = document.getElementById("menuBtn");
     const menuBackdrop  = document.getElementById("menuBackdrop");
     const menuDropdown  = document.getElementById("menuDropdown");
+    const hubSignedOut  = document.getElementById("hubSignedOut");
+    const hubSignedIn   = document.getElementById("hubSignedIn");
+    const hubSignInBtn  = document.getElementById("hubSignInBtn");
+    const hubUserName   = document.getElementById("hubUserName");
+    const hubUserRole   = document.getElementById("hubUserRole");
+    const hubUserEmail  = document.getElementById("hubUserEmail");
+    const hubProfileBtn = document.getElementById("hubProfileBtn");
+    const hubLogoutBtn  = document.getElementById("hubLogoutBtn");
     const menuAdmin     = document.getElementById("menuAdmin");
     const menuRandom    = document.getElementById("menuRandom");
 
@@ -1250,18 +1257,20 @@
       }
     }
 
-    /* Menu */
+    /* Unified Account / Actions / Notifications Dropdown */
     function openMenu() {
       menuBackdrop.classList.add("open");
       menuDropdown.classList.add("open");
-      menuBtn.setAttribute("aria-expanded", "true");
+      accountBtn.setAttribute("aria-expanded", "true");
+      if (typeof renderNotifications === "function") renderNotifications();
+      if (currentUser && typeof fetchNotifications === "function") fetchNotifications({ append: false });
     }
     function closeMenu() {
       menuBackdrop.classList.remove("open");
       menuDropdown.classList.remove("open");
-      menuBtn.setAttribute("aria-expanded", "false");
+      accountBtn.setAttribute("aria-expanded", "false");
     }
-    menuBtn.addEventListener("click", (e) => {
+    accountBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       if (menuBackdrop.classList.contains("open")) closeMenu();
       else openMenu();
@@ -2440,12 +2449,25 @@
       if (menuAdmin) menuAdmin.hidden = !admin;
       if (authAdminBtn) authAdminBtn.hidden = !admin;
       if (profileAdminBtn) profileAdminBtn.hidden = !(activeProfileIsSelf && admin);
+      if (hubSignedOut) hubSignedOut.hidden = signedIn;
+      if (hubSignedIn) hubSignedIn.hidden = !signedIn;
       authLoggedOutView.hidden = signedIn;
       authLoggedInView.hidden = !signedIn;
       if (signedIn) {
         authModalSub.textContent = "Signed in";
-        accountSummaryName.textContent = currentUser.username || "User";
-        accountSummaryRole.textContent = admin ? "Role: Admin" : `Role: ${currentUser.role || "user"}`;
+        const displayName = currentUser.username || "User";
+        const roleLabel = admin ? "Admin" : (currentUser.role || "user");
+        accountSummaryName.textContent = displayName;
+        accountSummaryRole.textContent = `Role: ${roleLabel}`;
+        if (hubUserName) hubUserName.textContent = displayName;
+        if (hubUserRole) {
+          hubUserRole.textContent = roleLabel;
+          hubUserRole.classList.toggle("is-admin", admin);
+        }
+        const emailText = currentUser.email
+          ? `${currentUser.email}${currentUser.email_verified ? " (verified)" : " (unverified)"}`
+          : "No recovery email set";
+        if (hubUserEmail) hubUserEmail.textContent = emailText;
         if (accountSummaryEmail) {
           if (currentUser.email) {
             accountSummaryEmail.textContent = `Recovery email: ${currentUser.email}${currentUser.email_verified ? " (verified)" : " (unverified)"}`;
@@ -2455,6 +2477,12 @@
         }
         if (viewMode === "profile" && activeProfileIsSelf) renderProfile();
       } else {
+        if (hubUserName) hubUserName.textContent = "";
+        if (hubUserRole) {
+          hubUserRole.textContent = "user";
+          hubUserRole.classList.remove("is-admin");
+        }
+        if (hubUserEmail) hubUserEmail.textContent = "";
         setAuthMode(authMode);
         if (viewMode === "profile" && activeProfileIsSelf) closeProfileView();
       }
@@ -3165,7 +3193,9 @@
       });
     }
 
-    accountBtn.addEventListener("click", () => openAuthModal());
+    if (hubSignInBtn) hubSignInBtn.addEventListener("click", () => { closeMenu(); openAuthModal(); });
+    if (hubProfileBtn) hubProfileBtn.addEventListener("click", () => { closeMenu(); openProfileView(); });
+    if (hubLogoutBtn) hubLogoutBtn.addEventListener("click", () => { closeMenu(); performLogout(); });
     authCloseBtn.addEventListener("click", closeAuthModal);
     authModal.addEventListener("click", (e) => { if (e.target === authModal) closeAuthModal(); });
     authTabLogin.addEventListener("click", () => setAuthMode("login"));
@@ -4004,8 +4034,7 @@
           if (close) close();
           return;
         }
-        if (menuBackdrop.classList.contains("open")) { closeMenu(); menuBtn.focus(); return; }
-        if (typeof isNotifPanelOpen === "function" && isNotifPanelOpen()) { closeNotifPanel(); if (notifBtn) notifBtn.focus(); return; }
+        if (menuBackdrop.classList.contains("open")) { closeMenu(); accountBtn.focus(); return; }
         return;
       }
       if (e.key === "Tab" && dialogStack.length) {
@@ -4087,10 +4116,7 @@
     }, true);
 
     /* Header notification button, unread badge & popover */
-    const notifBtn = document.getElementById("notifBtn");
     const notifBadge = document.getElementById("notifBadge");
-    const notifBackdrop = document.getElementById("notifBackdrop");
-    const notifDropdown = document.getElementById("notifDropdown");
     const notifStatus = document.getElementById("notifStatus");
     const notifList = document.getElementById("notifList");
     const notifMarkAllBtn = document.getElementById("notifMarkAllBtn");
@@ -4130,13 +4156,11 @@
     }
 
     function isNotifPanelOpen() {
-      return Boolean(notifDropdown && notifDropdown.classList.contains("open"));
+      return Boolean(menuDropdown && menuDropdown.classList.contains("open"));
     }
 
     function closeNotifPanel() {
-      if (notifBackdrop) notifBackdrop.classList.remove("open");
-      if (notifDropdown) notifDropdown.classList.remove("open");
-      if (notifBtn) notifBtn.setAttribute("aria-expanded", "false");
+      closeMenu();
     }
 
     function resetNotificationState() {
@@ -4363,22 +4387,8 @@
     }
 
     function openNotifPanel() {
-      closeMenu();
-      if (notifBackdrop) notifBackdrop.classList.add("open");
-      if (notifDropdown) notifDropdown.classList.add("open");
-      if (notifBtn) notifBtn.setAttribute("aria-expanded", "true");
-      renderNotifications();
-      if (currentUser) fetchNotifications({ append: false });
+      openMenu();
     }
-
-    if (notifBtn) {
-      notifBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        if (isNotifPanelOpen()) closeNotifPanel();
-        else openNotifPanel();
-      });
-    }
-    if (notifBackdrop) notifBackdrop.addEventListener("click", closeNotifPanel);
     if (notifMarkAllBtn) notifMarkAllBtn.addEventListener("click", markAllNotificationsRead);
     if (notifLoadMoreBtn) notifLoadMoreBtn.addEventListener("click", () => fetchNotifications({ append: true }));
 

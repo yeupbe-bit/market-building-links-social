@@ -2299,7 +2299,8 @@
       margin-top: 12px;
     }
     @media (max-width: 520px) {
-      .notif-dropdown {
+      .notif-dropdown,
+      .hub-dropdown {
         position: fixed;
         top: 62px;
         right: 12px;
@@ -2307,6 +2308,108 @@
         width: auto;
         max-height: calc(100dvh - 84px);
       }
+    }
+
+    /* Unified account / actions / notifications dropdown */
+    #accountBtn.account-pill {
+      position: relative;
+      overflow: visible;
+    }
+    #accountBtn .notif-badge {
+      top: -3px;
+      right: -3px;
+    }
+    .hub-dropdown {
+      width: min(360px, calc(100vw - 24px));
+      max-height: min(80vh, 560px);
+      padding: 8px;
+      gap: 6px;
+      overflow: hidden;
+    }
+    .hub-user-section {
+      padding: 8px;
+      border-radius: var(--radius-control);
+      background: rgba(11, 17, 22, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .hub-signed-out[hidden],
+    .hub-signed-in[hidden] {
+      display: none !important;
+    }
+    .hub-guest-text {
+      margin: 0 0 8px;
+      font-size: 0.78rem;
+      color: var(--muted);
+      line-height: 1.35;
+    }
+    .hub-full-btn {
+      width: 100%;
+      justify-content: center;
+    }
+    .hub-user-meta {
+      margin-bottom: 8px;
+    }
+    .hub-user-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .hub-user-name {
+      font-weight: 800;
+      font-size: 0.92rem;
+      color: #ffffff;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .hub-user-role {
+      font-size: 0.65rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(97, 253, 169, 0.14);
+      color: var(--glow);
+      border: 1px solid rgba(97, 253, 169, 0.3);
+      flex-shrink: 0;
+    }
+    .hub-user-role.is-admin {
+      background: rgba(255, 210, 63, 0.16);
+      color: #ffd23f;
+      border-color: rgba(255, 210, 63, 0.45);
+    }
+    .hub-user-email {
+      margin: 4px 0 0;
+      font-size: 0.74rem;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .hub-user-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .hub-user-actions > button {
+      flex: 1 1 auto;
+      justify-content: center;
+    }
+    .hub-notif-section {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      flex: 1 1 auto;
+      border-radius: var(--radius-control);
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      background: rgba(11, 17, 22, 0.35);
+    }
+    .hub-notif-section .notif-list {
+      max-height: min(38vh, 260px);
+      overflow-y: auto;
     }
 
     /* Add build preview & confirm */
