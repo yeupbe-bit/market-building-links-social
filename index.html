@@ -364,6 +364,18 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
           <button id="modalDeleteBtn" type="button" class="modal-icon-btn danger" aria-label="Delete" title="Delete">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
           </button>
+          <div id="modalAdminWrap" class="modal-admin-wrap" hidden>
+            <button id="modalAdminBtn" type="button" class="modal-icon-btn admin-post-btn" aria-label="Admin actions" title="Admin actions" aria-haspopup="menu" aria-expanded="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              <span>Admin</span>
+            </button>
+            <div id="modalAdminMenu" class="modal-admin-menu" role="menu" hidden>
+              <button id="modalAdminEditBtn" type="button" role="menuitem">Edit post</button>
+              <button id="modalAdminDeleteBtn" type="button" role="menuitem" class="danger-item">Delete post…</button>
+              <button id="modalAdminBanBtn" type="button" role="menuitem" class="danger-item">Ban user…</button>
+              <button id="modalAdminRefreshBtn" type="button" role="menuitem">Refresh image</button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -400,6 +412,37 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
       </div>
     </div>
   </div>
+
+  <!-- Admin delete post options modal -->
+  <div id="adminDeleteModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="adminDeleteTitle">
+    <div class="modal-window small">
+      <div class="modal-content">
+        <div class="modal-header">
+          <div>
+            <h2 id="adminDeleteTitle">Delete Post</h2>
+            <p id="adminDeleteText" class="modal-author">Choose how to remove this build post.</p>
+          </div>
+          <button id="adminDeleteCloseBtn" type="button" class="modal-close" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg></button>
+        </div>
+        <div class="admin-delete-options">
+          <button id="adminDeleteOnlyBtn" type="button" class="btn-danger btn-with-icon">
+            <span>Delete post</span>
+          </button>
+          <button id="adminDeleteRestrictBtn" type="button" class="btn-danger btn-with-icon admin-delete-restrict-btn">
+            <span>Delete post &amp; restrict link</span>
+          </button>
+        </div>
+        <p class="picker-hint" style="margin-top:10px">Restricting the link prevents anyone from reposting this build URL again.</p>
+        <div id="adminDeleteStatus" class="status-msg" role="status" aria-live="polite"></div>
+        <div class="modal-actions" style="justify-content: flex-end; margin-top: 12px;">
+          <button id="adminDeleteCancelBtn" type="button" class="btn-outline btn-with-icon">
+            <span>Cancel</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
 
   <!-- Add build modal -->
   <div id="addModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="addModalTitle">

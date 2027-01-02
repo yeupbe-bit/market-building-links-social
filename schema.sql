@@ -184,3 +184,15 @@ CREATE TABLE IF NOT EXISTS notifications (
 CREATE INDEX IF NOT EXISTS idx_notifications_user_created ON notifications (user_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_notifications_user_unread ON notifications (user_id, id DESC) WHERE is_read = 0;
 
+CREATE TABLE IF NOT EXISTS restricted_links (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  build_id TEXT NOT NULL UNIQUE,
+  url TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '',
+  restricted_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+
+CREATE INDEX IF NOT EXISTS idx_restricted_links_build_id ON restricted_links (build_id);
+
+

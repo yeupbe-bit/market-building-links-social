@@ -246,6 +246,15 @@ function ensureSchema(db: D1Database): Promise<void> {
           unbanned_at INTEGER
         )`,
         `CREATE INDEX IF NOT EXISTS idx_banned_build_authors_active ON banned_build_authors (is_active, author_name)`,
+        `CREATE TABLE IF NOT EXISTS restricted_links (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          build_id TEXT NOT NULL UNIQUE,
+          url TEXT NOT NULL DEFAULT '',
+          reason TEXT NOT NULL DEFAULT '',
+          restricted_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          created_at INTEGER NOT NULL DEFAULT (unixepoch())
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_restricted_links_build_id ON restricted_links (build_id)`,
         `CREATE TABLE IF NOT EXISTS post_likes (
           user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
           post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
@@ -948,6 +957,25 @@ function bannedAuthorResponse(authorName: string): Response {
       error: `Posting builds from banned author "${authorName}" is not allowed. Please use another build link.`,
       code: "AUTHOR_BANNED",
       author: authorName,
+    },
+    403
+  );
+}
+
+async function isLinkRestricted(db: D1Database, buildId: string): Promise<boolean> {
+  if (!buildId) return false;
+  const row = await db
+    .prepare("SELECT 1 AS ok FROM restricted_links WHERE build_id = ? LIMIT 1")
+    .bind(buildId)
+    .first<{ ok: number }>();
+  return Boolean(row);
+}
+
+function restrictedLinkResponse(): Response {
+  return jsonResponse(
+    {
+      error: "This build link has been restricted by an admin and cannot be posted.",
+      code: "LINK_RESTRICTED",
     },
     403
   );
@@ -2347,6 +2375,10 @@ async function handleScrape(request: Request, env: Env, url: URL): Promise<Respo
     return errorResponse("Invalid build URL. Expected https://www.staticshiftracing.com/b/<buildId>/", 400);
   }
 
+  if (await isLinkRestricted(env.DB, parsedUrl.buildId)) {
+    return restrictedLinkResponse();
+  }
+
   const forceRefresh = url.searchParams.get("refresh") === "1";
   if (forceRefresh && user.role !== "admin") {
     const owned = await env.DB.prepare(
@@ -2464,6 +2496,10 @@ async function handleCreatePost(request: Request, env: Env): Promise<Response> {
   const parsedUrl = parseStrictBuildUrl(String(body.url ?? ""));
   if (!parsedUrl) {
     return errorResponse("Only staticshiftracing.com/b/<id>/ URLs are allowed.", 400);
+  }
+
+  if (await isLinkRestricted(env.DB, parsedUrl.buildId)) {
+    return restrictedLinkResponse();
   }
 
   if (!Array.isArray(body.tags)) {
@@ -2666,9 +2702,9 @@ async function handleDeletePost(request: Request, env: Env, postIdStr: string): 
     return errorResponse("Invalid post ID.", 400);
   }
 
-  const existing = await env.DB.prepare("SELECT id, user_id, status FROM posts WHERE id = ?")
+  const existing = await env.DB.prepare("SELECT id, user_id, build_id, url, status FROM posts WHERE id = ?")
     .bind(postId)
-    .first<{ id: number; user_id: number; status: string }>();
+    .first<{ id: number; user_id: number; build_id: string; url: string; status: string }>();
   if (!existing || existing.status === "removed") {
     return errorResponse("Post not found.", 404);
   }
@@ -2677,8 +2713,35 @@ async function handleDeletePost(request: Request, env: Env, postIdStr: string): 
     return errorResponse("You can only delete your own builds.", 403);
   }
 
+  const reqUrl = new URL(request.url);
+  let restrictLink = reqUrl.searchParams.get("restrict") === "1";
+  let reason = String(reqUrl.searchParams.get("reason") ?? "").trim().slice(0, 500);
+  if (!restrictLink && request.headers.get("content-type")?.includes("application/json")) {
+    const body = await readJsonBody<{ restrict_link?: unknown; reason?: unknown }>(request);
+    if (body) {
+      if (body.restrict_link) restrictLink = true;
+      if (body.reason != null) reason = String(body.reason).trim().slice(0, 500);
+    }
+  }
+
+  if (restrictLink && user.role === "admin") {
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO restricted_links (build_id, url, reason, restricted_by, created_at)
+         VALUES (?, ?, ?, ?, unixepoch())
+         ON CONFLICT(build_id) DO UPDATE SET
+           url = excluded.url,
+           reason = excluded.reason,
+           restricted_by = excluded.restricted_by,
+           created_at = unixepoch()`
+      ).bind(existing.build_id, existing.url, reason || `Restricted when deleting post #${postId}`, user.id),
+      env.DB.prepare("DELETE FROM posts WHERE id = ?").bind(postId),
+    ]);
+    return jsonResponse({ ok: true, id: postId, restricted: true });
+  }
+
   await env.DB.prepare("DELETE FROM posts WHERE id = ?").bind(postId).run();
-  return jsonResponse({ ok: true, id: postId });
+  return jsonResponse({ ok: true, id: postId, restricted: false });
 }
 
 async function handleToggleLike(request: Request, env: Env, postIdStr: string): Promise<Response> {

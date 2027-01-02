@@ -2387,6 +2387,88 @@
       justify-content: flex-end;
     }
 
+    /* Admin actions dropdown inside post modal */
+    .modal-admin-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+    .modal-admin-wrap[hidden] {
+      display: none !important;
+    }
+    .admin-post-btn {
+      width: auto !important;
+      padding: 0 11px !important;
+      gap: 6px;
+      display: inline-flex;
+      align-items: center;
+      font-size: 0.72rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      background: rgba(245, 158, 11, 0.16);
+      border: 1px solid rgba(245, 158, 11, 0.55);
+      color: #fcd34d;
+    }
+    .admin-post-btn:hover {
+      background: rgba(245, 158, 11, 0.28);
+      border-color: #fbbf24;
+    }
+    .modal-admin-menu {
+      position: absolute;
+      right: 0;
+      bottom: calc(100% + 8px);
+      min-width: 170px;
+      background: #0d1620;
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      border-radius: var(--radius-control);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55);
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      z-index: 60;
+    }
+    .modal-admin-menu[hidden] {
+      display: none !important;
+    }
+    .modal-admin-menu button {
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      border: none;
+      color: #edf3f8;
+      font-size: 0.8rem;
+      font-weight: 700;
+      padding: 8px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .modal-admin-menu button:hover {
+      background: rgba(255, 255, 255, 0.09);
+    }
+    .modal-admin-menu button.danger-item {
+      color: #fca5a5;
+    }
+    .modal-admin-menu button.danger-item:hover {
+      background: rgba(239, 68, 68, 0.18);
+    }
+    .admin-delete-options {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 12px;
+    }
+    .admin-delete-options button {
+      width: 100%;
+      justify-content: center;
+    }
+    .admin-delete-restrict-btn {
+      background: #991b1b !important;
+      border-color: #ef4444 !important;
+    }
+
+
 
 
 

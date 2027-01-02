@@ -234,6 +234,20 @@
     const editStatus      = document.getElementById("editStatus");
     const modalReportBtn  = document.getElementById("modalReportBtn");
     const modalDeleteBtn  = document.getElementById("modalDeleteBtn");
+    const modalAdminWrap  = document.getElementById("modalAdminWrap");
+    const modalAdminBtn   = document.getElementById("modalAdminBtn");
+    const modalAdminMenu  = document.getElementById("modalAdminMenu");
+    const modalAdminEditBtn    = document.getElementById("modalAdminEditBtn");
+    const modalAdminDeleteBtn  = document.getElementById("modalAdminDeleteBtn");
+    const modalAdminBanBtn     = document.getElementById("modalAdminBanBtn");
+    const modalAdminRefreshBtn = document.getElementById("modalAdminRefreshBtn");
+    const adminDeleteModal       = document.getElementById("adminDeleteModal");
+    const adminDeleteCloseBtn    = document.getElementById("adminDeleteCloseBtn");
+    const adminDeleteCancelBtn   = document.getElementById("adminDeleteCancelBtn");
+    const adminDeleteOnlyBtn     = document.getElementById("adminDeleteOnlyBtn");
+    const adminDeleteRestrictBtn = document.getElementById("adminDeleteRestrictBtn");
+    const adminDeleteText        = document.getElementById("adminDeleteText");
+    const adminDeleteStatus      = document.getElementById("adminDeleteStatus");
 
     const confirmModal     = document.getElementById("confirmModal");
     const confirmText      = document.getElementById("confirmText");
@@ -1150,29 +1164,30 @@
     }
 
     /* Delete */
-    async function deleteBuild(buildId) {
+    async function deleteBuild(buildId, { restrictLink = false } = {}) {
       const removed = findBuild(buildId);
-      if (!removed) return;
+      if (!removed) return false;
       try {
-        const { ok, status, data } = await apiFetch(`/api/posts/${encodeURIComponent(removed.id)}`, {
+        const qs = restrictLink ? "?restrict=1" : "";
+        const { ok, status, data } = await apiFetch(`/api/posts/${encodeURIComponent(removed.id)}${qs}`, {
           method: "DELETE",
         });
         if (status === 401) {
           showToast("Sign in to delete builds.");
           openAuthModal();
-          return;
+          return false;
         }
         if (status === 403) {
           showToast(data.error || "You cannot delete this build.", null, null, 4000, true);
-          return;
+          return false;
         }
         if (!ok && status !== 404) {
           showToast(data.error || "Could not delete build.", null, null, 4000, true);
-          return;
+          return false;
         }
       } catch {
         showToast("Could not reach the server to delete this build.", null, null, 4000, true);
-        return;
+        return false;
       }
       builds = builds.filter((b) => String(b.id) !== String(removed.id));
       profileBuilds = profileBuilds.filter((b) => String(b.id) !== String(removed.id));
@@ -1185,7 +1200,8 @@
       if (viewMode === "profile") renderProfile();
       if (adminModal && adminModal.classList.contains("open")) loadAdminData();
       closeModal();
-      showToast("Build deleted.");
+      showToast(restrictLink ? "Build deleted and link restricted." : "Build deleted.");
+      return true;
     }
 
     /* Cache-first metadata lookup via this Worker (never auto-triggered on page views/feed loads) */
@@ -1646,6 +1662,60 @@
       modalEditBtn.hidden = !canModify;
       if (modalRefreshBtn) modalRefreshBtn.hidden = !canModify;
       modalDeleteBtn.hidden = !canModify;
+      if (modalAdminWrap) {
+        const showAdmin = isAdminUser();
+        modalAdminWrap.hidden = !showAdmin;
+        closeAdminPostMenu();
+        if (modalAdminBanBtn) {
+          const canBan = showAdmin && build.userId != null && Number(build.userId) !== Number(currentUser.id);
+          modalAdminBanBtn.disabled = !canBan;
+          modalAdminBanBtn.title = canBan ? "Ban this post's user" : "Cannot ban this user";
+        }
+      }
+    }
+
+    function closeAdminPostMenu() {
+      if (modalAdminMenu) modalAdminMenu.hidden = true;
+      if (modalAdminBtn) modalAdminBtn.setAttribute("aria-expanded", "false");
+    }
+    let adminDeleteBusy = false;
+    function openAdminDeleteModal() {
+      const build = activeBuildId ? findBuild(activeBuildId) : activeBuild;
+      if (!build || !isAdminUser() || !adminDeleteModal) return;
+      if (adminDeleteText) adminDeleteText.textContent = `Choose how to remove "${build.title}".`;
+      if (adminDeleteStatus) {
+        adminDeleteStatus.textContent = "";
+        adminDeleteStatus.classList.remove("error");
+      }
+      adminDeleteBusy = false;
+      if (adminDeleteOnlyBtn) adminDeleteOnlyBtn.disabled = false;
+      if (adminDeleteRestrictBtn) adminDeleteRestrictBtn.disabled = false;
+      openDialog(adminDeleteModal, adminDeleteCancelBtn, modalAdminBtn);
+    }
+    function closeAdminDeleteModal() {
+      if (adminDeleteBusy || !adminDeleteModal) return;
+      closeDialog(adminDeleteModal);
+    }
+    async function runAdminDelete(restrictLink) {
+      const build = activeBuildId ? findBuild(activeBuildId) : activeBuild;
+      if (!build || !isAdminUser() || adminDeleteBusy) return;
+      adminDeleteBusy = true;
+      if (adminDeleteOnlyBtn) adminDeleteOnlyBtn.disabled = true;
+      if (adminDeleteRestrictBtn) adminDeleteRestrictBtn.disabled = true;
+      if (adminDeleteStatus) {
+        adminDeleteStatus.textContent = restrictLink ? "Deleting post & restricting link…" : "Deleting post…";
+        adminDeleteStatus.classList.remove("error");
+      }
+      const deleted = await deleteBuild(build.id, { restrictLink });
+      adminDeleteBusy = false;
+      if (adminDeleteOnlyBtn) adminDeleteOnlyBtn.disabled = false;
+      if (adminDeleteRestrictBtn) adminDeleteRestrictBtn.disabled = false;
+      if (deleted) {
+        closeDialog(adminDeleteModal);
+      } else if (adminDeleteStatus) {
+        adminDeleteStatus.textContent = "Could not delete post.";
+        adminDeleteStatus.classList.add("error");
+      }
     }
 
     const confirmTitle = document.getElementById("confirmTitle");
@@ -3600,6 +3670,66 @@
       toggleFavorite(activeBuildId, false);
     });
     modalDeleteBtn.addEventListener("click", openDeleteConfirm);
+    if (adminDeleteModal) {
+      dialogClosers.set(adminDeleteModal, closeAdminDeleteModal);
+      adminDeleteModal.addEventListener("click", (e) => {
+        if (e.target === adminDeleteModal) closeAdminDeleteModal();
+      });
+    }
+    if (adminDeleteCloseBtn) adminDeleteCloseBtn.addEventListener("click", closeAdminDeleteModal);
+    if (adminDeleteCancelBtn) adminDeleteCancelBtn.addEventListener("click", closeAdminDeleteModal);
+    if (adminDeleteOnlyBtn) adminDeleteOnlyBtn.addEventListener("click", () => runAdminDelete(false));
+    if (adminDeleteRestrictBtn) adminDeleteRestrictBtn.addEventListener("click", () => runAdminDelete(true));
+
+    if (modalAdminBtn && modalAdminMenu) {
+      modalAdminBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (!isAdminUser()) return;
+        const willOpen = modalAdminMenu.hidden;
+        modalAdminMenu.hidden = !willOpen;
+        modalAdminBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+      });
+      document.addEventListener("click", (e) => {
+        if (!modalAdminMenu.hidden && modalAdminWrap && !modalAdminWrap.contains(e.target)) {
+          closeAdminPostMenu();
+        }
+      });
+    }
+    if (modalAdminEditBtn) {
+      modalAdminEditBtn.addEventListener("click", () => {
+        closeAdminPostMenu();
+        if (isAdminUser() && activeBuildId) openEditModal(activeBuildId);
+      });
+    }
+    if (modalAdminDeleteBtn) {
+      modalAdminDeleteBtn.addEventListener("click", () => {
+        closeAdminPostMenu();
+        if (isAdminUser() && activeBuildId) openAdminDeleteModal();
+      });
+    }
+    if (modalAdminBanBtn) {
+      modalAdminBanBtn.addEventListener("click", () => {
+        closeAdminPostMenu();
+        const build = activeBuildId ? findBuild(activeBuildId) : activeBuild;
+        if (!isAdminUser() || !build || build.userId == null) return;
+        if (Number(build.userId) === Number(currentUser.id)) {
+          showToast("You cannot ban your own account.", null, null, 3500, true);
+          return;
+        }
+        openBanUserModal({
+          targetUserId: build.userId,
+          username: build.username || build.author || `user #${build.userId}`,
+          postId: build.id,
+          opener: modalAdminBtn,
+        });
+      });
+    }
+    if (modalAdminRefreshBtn) {
+      modalAdminRefreshBtn.addEventListener("click", () => {
+        closeAdminPostMenu();
+        if (isAdminUser()) refreshActiveBuild();
+      });
+    }
     confirmCancelBtn.addEventListener("click", closeDeleteConfirm);
     confirmModal.addEventListener("click", (e) => { if (e.target === confirmModal) closeDeleteConfirm(); });
     confirmOkBtn.addEventListener("click", () => {
