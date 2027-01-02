@@ -510,6 +510,9 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
         <form id="editForm">
           <label class="field-label" for="editAuthorInput">Author</label>
           <input id="editAuthorInput" class="text-input" type="text" maxlength="60" placeholder="Author name" readonly aria-readonly="true" title="Author cannot be changed">
+          <label class="field-label" for="editNewUrlInput" style="margin-top:10px">Update build link <span class="required-note">(optional · needs admin approval)</span></label>
+          <input id="editNewUrlInput" class="url-input" type="text" inputmode="url" placeholder="https://www.staticshiftracing.com/b/####/">
+          <p class="picker-hint" style="margin-top:4px">Leave blank to keep the current link. Likes and saves are preserved when approved.</p>
           <p class="picker-hint" id="editTitleHint"><strong>Pick one tag per category.</strong></p>
           <label class="field-label" for="editNotesInput">Notes</label>
           <textarea id="editNotesInput" class="text-input notes" maxlength="500" placeholder="Updates, colours, tips…"></textarea>
@@ -762,6 +765,10 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m4.9 4.9 14.2 14.2"/></svg>
               <span>Bans</span>
             </button>
+            <button id="adminTabLinkUpdates" type="button" class="auth-tab btn-with-icon" role="tab" aria-selected="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+              <span>Link Updates</span>
+            </button>
           </div>
           <button id="adminRefreshBtn" type="button" class="btn-outline btn-with-icon">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
@@ -772,6 +779,7 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
         <div id="adminQuarantinePane" class="admin-list"></div>
         <div id="adminReportsPane" class="admin-list" hidden></div>
         <div id="adminBansPane" class="admin-list" hidden></div>
+        <div id="adminLinkUpdatesPane" class="admin-list" hidden></div>
       </div>
     </div>
   </div>

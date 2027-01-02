@@ -298,6 +298,7 @@
     const editCloseBtn    = document.getElementById("editCloseBtn");
     const editForm        = document.getElementById("editForm");
     const editAuthorInput = document.getElementById("editAuthorInput");
+    const editNewUrlInput = document.getElementById("editNewUrlInput");
     const editNotesInput  = document.getElementById("editNotesInput");
     const editTagPicker   = document.getElementById("editTagPicker");
     const editTagCount    = document.getElementById("editTagCount");
@@ -368,6 +369,8 @@
     const adminTabQuarantine  = document.getElementById("adminTabQuarantine");
     const adminTabReports     = document.getElementById("adminTabReports");
     const adminTabBans        = document.getElementById("adminTabBans");
+    const adminTabLinkUpdates = document.getElementById("adminTabLinkUpdates");
+    const adminLinkUpdatesPane = document.getElementById("adminLinkUpdatesPane");
     const adminRefreshBtn     = document.getElementById("adminRefreshBtn");
     const adminStatus         = document.getElementById("adminStatus");
     const adminQuarantinePane = document.getElementById("adminQuarantinePane");
@@ -1799,6 +1802,7 @@
       if (!build) return;
       editingBuildId = build.id;
       editAuthorInput.value = build.author;
+      if (editNewUrlInput) editNewUrlInput.value = "";
       editNotesInput.value = build.notes || "";
       editSelectedTags = new Set(sanitizeTags(build.tags || []));
       renderTagPicker(editTagPicker, editSelectedTags, editTagCount);
@@ -2684,10 +2688,12 @@
     function setAdminTab(tab) {
       if (tab === "reports") adminTab = "reports";
       else if (tab === "bans") adminTab = "bans";
+      else if (tab === "link_updates") adminTab = "link_updates";
       else adminTab = "quarantine";
       const isQ = adminTab === "quarantine";
       const isRep = adminTab === "reports";
       const isBans = adminTab === "bans";
+      const isLU = adminTab === "link_updates";
       adminTabQuarantine.classList.toggle("active", isQ);
       adminTabQuarantine.setAttribute("aria-selected", String(isQ));
       adminTabReports.classList.toggle("active", isRep);
@@ -2696,9 +2702,110 @@
         adminTabBans.classList.toggle("active", isBans);
         adminTabBans.setAttribute("aria-selected", String(isBans));
       }
+      if (adminTabLinkUpdates) {
+        adminTabLinkUpdates.classList.toggle("active", isLU);
+        adminTabLinkUpdates.setAttribute("aria-selected", String(isLU));
+      }
       adminQuarantinePane.hidden = !isQ;
       adminReportsPane.hidden = !isRep;
       if (adminBansPane) adminBansPane.hidden = !isBans;
+      if (adminLinkUpdatesPane) adminLinkUpdatesPane.hidden = !isLU;
+    }
+
+    async function loadAdminLinkUpdates() {
+      if (!adminLinkUpdatesPane || !isAdminUser()) return;
+      try {
+        const { ok, data } = await apiFetch("/api/admin/link-updates?status=pending");
+        if (!ok || !data) {
+          adminLinkUpdatesPane.innerHTML = '<p class="empty-msg">Could not load link update requests.</p>';
+          return;
+        }
+        const requests = Array.isArray(data.requests) ? data.requests : [];
+        if (!requests.length) {
+          adminLinkUpdatesPane.innerHTML = '<p class="empty-msg">No pending link update requests.</p>';
+          return;
+        }
+        adminLinkUpdatesPane.innerHTML = "";
+        for (const req of requests) {
+          const card = document.createElement("div");
+          card.className = "admin-item";
+          const header = document.createElement("div");
+          header.className = "admin-item-head";
+          const title = document.createElement("strong");
+          title.textContent = `${req.old_title || "Build"} (by @${req.requester_username || "user"})`;
+          const stats = document.createElement("span");
+          stats.className = "picker-hint";
+          stats.textContent = `Keeps ${req.like_count ?? 0} likes · ${req.favorite_count ?? 0} saves`;
+          header.appendChild(title);
+          header.appendChild(stats);
+
+          const diff = document.createElement("div");
+          diff.className = "link-update-diff";
+          const oldLine = document.createElement("div");
+          oldLine.className = "picker-hint";
+          oldLine.textContent = `Current: ${req.old_url || ""}`;
+          const newLine = document.createElement("div");
+          newLine.className = "picker-hint link-update-new";
+          newLine.textContent = `Requested: ${req.new_url || ""}`;
+          diff.appendChild(oldLine);
+          diff.appendChild(newLine);
+
+          if (req.new_image_url) {
+            const img = document.createElement("img");
+            img.src = req.new_image_url;
+            img.alt = req.new_title || "New build preview";
+            img.className = "link-update-thumb";
+            diff.appendChild(img);
+          }
+
+          const actions = document.createElement("div");
+          actions.className = "admin-item-actions";
+          const approveBtn = document.createElement("button");
+          approveBtn.type = "button";
+          approveBtn.className = "btn-primary";
+          approveBtn.textContent = "Approve";
+          approveBtn.addEventListener("click", () => reviewLinkUpdate(req.id, "approve"));
+
+          const rejectBtn = document.createElement("button");
+          rejectBtn.type = "button";
+          rejectBtn.className = "btn-danger";
+          rejectBtn.textContent = "Reject";
+          rejectBtn.addEventListener("click", () => reviewLinkUpdate(req.id, "reject"));
+
+          actions.appendChild(approveBtn);
+          actions.appendChild(rejectBtn);
+
+          card.appendChild(header);
+          card.appendChild(diff);
+          card.appendChild(actions);
+          adminLinkUpdatesPane.appendChild(card);
+        }
+      } catch {
+        adminLinkUpdatesPane.innerHTML = '<p class="empty-msg">Could not reach the server.</p>';
+      }
+    }
+
+    async function reviewLinkUpdate(reqId, decision) {
+      setAdminStatus(decision === "approve" ? "Approving link update…" : "Rejecting link update…");
+      try {
+        const { ok, data } = await apiFetch(`/api/admin/link-updates/${encodeURIComponent(reqId)}`, {
+          method: "POST",
+          body: JSON.stringify({ decision }),
+        });
+        if (!ok) {
+          setAdminStatus((data && data.error) || "Could not review request.", true);
+          return;
+        }
+        setAdminStatus(decision === "approve" ? "Link update approved. Likes & saves retained." : "Link update rejected.");
+        showToast(decision === "approve" ? "Link update approved." : "Link update rejected.");
+        await loadAdminLinkUpdates();
+        if (decision === "approve") {
+          await loadPostsFromApi(currentPage || 1);
+          if (viewMode === "profile") loadProfilePosts();
+        }
+      } catch {
+        setAdminStatus("Could not reach the server.", true);
+      }
     }
     async function adminAction(payload, successMsg) {
       setAdminStatus("Working…");
@@ -3135,6 +3242,7 @@
           Array.isArray(bansRes.data.banned_authors) ? bansRes.data.banned_authors : [],
           Array.isArray(bansRes.data.banned_users) ? bansRes.data.banned_users : []
         );
+        await loadAdminLinkUpdates();
         setAdminStatus("");
       } catch (err) {
         setAdminStatus(err.message || "Could not load admin queue.", true);
@@ -3558,6 +3666,10 @@
     adminTabQuarantine.addEventListener("click", () => setAdminTab("quarantine"));
     adminTabReports.addEventListener("click", () => setAdminTab("reports"));
     if (adminTabBans) adminTabBans.addEventListener("click", () => setAdminTab("bans"));
+    if (adminTabLinkUpdates) adminTabLinkUpdates.addEventListener("click", () => {
+      setAdminTab("link_updates");
+      loadAdminLinkUpdates();
+    });
     adminRefreshBtn.addEventListener("click", loadAdminData);
     if (menuAdmin) menuAdmin.addEventListener("click", openAdminModal);
 
@@ -3762,6 +3874,24 @@
         editStatus.classList.remove("error");
       }
       const nextTags = sanitizeTags([...editSelectedTags]);
+      const rawNewUrl = editNewUrlInput ? editNewUrlInput.value.trim() : "";
+      let requestedNewUrl = "";
+      if (rawNewUrl) {
+        const parsedNew = parseStrictBuildUrl(rawNewUrl);
+        if (!parsedNew) {
+          const msg = "Only staticshiftracing.com/b/####/ links are allowed.";
+          if (editStatus) {
+            editStatus.textContent = msg;
+            editStatus.classList.add("error");
+          }
+          showToast(msg, null, null, 4000, true);
+          return;
+        }
+        if (parseStrictBuildUrl(build.url) !== parsedNew) {
+          requestedNewUrl = parsedNew;
+        }
+      }
+
       try {
         const { ok, status, data } = await apiFetch(`/api/posts/${encodeURIComponent(build.id)}`, {
           method: "PATCH",
@@ -3788,10 +3918,42 @@
         showToast("Could not reach the server to save changes.", null, null, 4000, true);
         return;
       }
+
+      let linkUpdateMsg = "";
+      if (requestedNewUrl) {
+        try {
+          const { ok, data } = await apiFetch(
+            `/api/posts/${encodeURIComponent(build.id)}/link-update`,
+            {
+              method: "POST",
+              body: JSON.stringify({ url: requestedNewUrl }),
+            }
+          );
+          if (!ok) {
+            const msg = (data && data.error) || "Could not submit link update request.";
+            if (editStatus) {
+              editStatus.textContent = msg;
+              editStatus.classList.add("error");
+            }
+            showToast(msg, null, null, 5000, true);
+            renderBuilds();
+            if (activeBuildId === build.id) renderDetail(build);
+            return;
+          }
+          linkUpdateMsg = " Link update sent for admin approval (likes & saves preserved).";
+        } catch {
+          showToast("Changes saved, but could not submit link update request.", null, null, 5000, true);
+          renderBuilds();
+          if (activeBuildId === build.id) renderDetail(build);
+          closeEditModal();
+          return;
+        }
+      }
+
       renderBuilds();
       if (activeBuildId === build.id) renderDetail(build);
       closeEditModal();
-      showToast("Changes saved.");
+      showToast(`Changes saved.${linkUpdateMsg}`, null, null, requestedNewUrl ? 5000 : 3000);
     });
 
     ioCloseBtn.addEventListener("click", closeIoModal);

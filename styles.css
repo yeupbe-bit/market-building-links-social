@@ -2468,6 +2468,29 @@
       border-color: #ef4444 !important;
     }
 
+    /* Admin link update review cards */
+    .link-update-diff {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin: 6px 0;
+      overflow-wrap: anywhere;
+    }
+    .link-update-new {
+      color: var(--glow);
+      font-weight: 700;
+    }
+    .link-update-thumb {
+      width: 100%;
+      max-width: 260px;
+      aspect-ratio: 16 / 9;
+      object-fit: cover;
+      border-radius: 6px;
+      margin-top: 4px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+
+
 
 
 

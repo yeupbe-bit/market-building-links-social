@@ -255,6 +255,23 @@ function ensureSchema(db: D1Database): Promise<void> {
           created_at INTEGER NOT NULL DEFAULT (unixepoch())
         )`,
         `CREATE INDEX IF NOT EXISTS idx_restricted_links_build_id ON restricted_links (build_id)`,
+        `CREATE TABLE IF NOT EXISTS link_update_requests (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+          user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          new_build_id TEXT NOT NULL,
+          new_url TEXT NOT NULL,
+          new_title TEXT NOT NULL DEFAULT '',
+          new_author_name TEXT NOT NULL DEFAULT '',
+          new_image_url TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+          reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+          review_notes TEXT NOT NULL DEFAULT '',
+          reviewed_at INTEGER,
+          created_at INTEGER NOT NULL DEFAULT (unixepoch())
+        )`,
+        `CREATE INDEX IF NOT EXISTS idx_link_update_requests_status ON link_update_requests (status, created_at DESC, id DESC)`,
+        `CREATE INDEX IF NOT EXISTS idx_link_update_requests_post ON link_update_requests (post_id, status)`,
         `CREATE TABLE IF NOT EXISTS post_likes (
           user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
           post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
@@ -3696,6 +3713,219 @@ async function handleAdminAction(request: Request, env: Env): Promise<Response> 
   );
 }
 
+// --- Link update requests (admin approval required; likes/saves preserved) ---
+
+async function handleRequestLinkUpdate(
+  request: Request,
+  env: Env,
+  postIdStr: string
+): Promise<Response> {
+  const user = await getAuthenticatedUser(request, env);
+  if (!user) return errorResponse("Authentication required.", 401);
+
+  const postId = Number(postIdStr);
+  if (!Number.isInteger(postId) || postId <= 0) {
+    return errorResponse("Invalid post ID.", 400);
+  }
+
+  const body = await readJsonBody<{ url?: unknown }>(request);
+  if (!body) return errorResponse("Invalid JSON body.", 400);
+
+  const parsedUrl = parseStrictBuildUrl(String(body.url ?? ""));
+  if (!parsedUrl) {
+    return errorResponse("Only staticshiftracing.com/b/<id>/ URLs are allowed.", 400);
+  }
+
+  const existing = await env.DB.prepare(
+    "SELECT id, user_id, build_id, url, status FROM posts WHERE id = ? LIMIT 1"
+  )
+    .bind(postId)
+    .first<{ id: number; user_id: number; build_id: string; url: string; status: string }>();
+
+  if (!existing || existing.status === "removed") {
+    return errorResponse("Post not found.", 404);
+  }
+  if (existing.user_id !== user.id && user.role !== "admin") {
+    return errorResponse("You can only request link updates for your own builds.", 403);
+  }
+  if (existing.build_id === parsedUrl.buildId) {
+    return errorResponse("The new link is the same as the current build link.", 400);
+  }
+  if (await isLinkRestricted(env.DB, parsedUrl.buildId)) {
+    return restrictedLinkResponse();
+  }
+
+  const dup = await env.DB.prepare(
+    "SELECT id FROM posts WHERE build_id = ? AND id != ? AND status != 'removed' LIMIT 1"
+  )
+    .bind(parsedUrl.buildId, postId)
+    .first<{ id: number }>();
+  if (dup) {
+    return errorResponse("That build URL is already posted on another build.", 409);
+  }
+
+  const metaResult = await getOrFetchBuildMetadata(env, parsedUrl, false);
+  if (!metaResult.ok) {
+    return errorResponse(metaResult.error, metaResult.status);
+  }
+  const meta = metaResult.meta;
+  const bannedAuthor = await isBuildAuthorBanned(env.DB, meta.author);
+  if (bannedAuthor) {
+    return bannedAuthorResponse(bannedAuthor);
+  }
+
+  // Replace any prior pending request for this post so admins see the latest requested link
+  const [, insertedRes] = await env.DB.batch([
+    env.DB.prepare(
+      "DELETE FROM link_update_requests WHERE post_id = ? AND status = 'pending'"
+    ).bind(postId),
+    env.DB.prepare(
+      `INSERT INTO link_update_requests
+         (post_id, user_id, new_build_id, new_url, new_title, new_author_name, new_image_url, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')
+       RETURNING id, post_id, user_id, new_build_id, new_url, new_title, new_author_name, new_image_url, status, created_at`
+    ).bind(
+      postId,
+      user.id,
+      parsedUrl.buildId,
+      parsedUrl.url,
+      meta.title || "Shared Build",
+      meta.author || "",
+      meta.imageUrl || ""
+    ),
+  ]);
+
+  const created = insertedRes?.results?.[0] ?? null;
+  return jsonResponse({ ok: true, pending: true, request: created }, 201, PRIVATE_NO_STORE_HEADERS);
+}
+
+async function handleAdminListLinkUpdates(
+  request: Request,
+  env: Env,
+  url: URL
+): Promise<Response> {
+  const auth = await requireAdmin(request, env);
+  if ("response" in auth) return auth.response;
+
+  const statusFilter = (url.searchParams.get("status") || "pending").toLowerCase();
+  if (!["pending", "approved", "rejected", "all"].includes(statusFilter)) {
+    return errorResponse("Invalid status filter. Use pending, approved, rejected, or all.", 400);
+  }
+
+  const whereClause = statusFilter === "all" ? "" : "WHERE r.status = ?";
+  const query = `
+    SELECT r.id, r.post_id, r.user_id, r.new_build_id, r.new_url,
+           r.new_title, r.new_author_name, r.new_image_url,
+           r.status, r.review_notes, r.reviewed_at, r.created_at,
+           u.username AS requester_username,
+           p.url AS old_url, p.title AS old_title, p.author_name AS old_author_name,
+           p.image_url AS old_image_url, p.like_count, p.favorite_count
+    FROM link_update_requests r
+    JOIN users u ON u.id = r.user_id
+    JOIN posts p ON p.id = r.post_id
+    ${whereClause}
+    ORDER BY r.created_at DESC, r.id DESC
+    LIMIT 100
+  `;
+
+  const stmt = env.DB.prepare(query);
+  const res = statusFilter === "all" ? await stmt.all() : await stmt.bind(statusFilter).all();
+  return jsonResponse({ requests: res.results ?? [], status: statusFilter }, 200, PRIVATE_NO_STORE_HEADERS);
+}
+
+async function handleAdminReviewLinkUpdate(
+  request: Request,
+  env: Env,
+  reqIdStr: string
+): Promise<Response> {
+  const auth = await requireAdmin(request, env);
+  if ("response" in auth) return auth.response;
+  const admin = auth.admin;
+
+  const reqId = Number(reqIdStr);
+  if (!Number.isInteger(reqId) || reqId <= 0) {
+    return errorResponse("Invalid request ID.", 400);
+  }
+
+  const body = await readJsonBody<{ decision?: unknown; notes?: unknown }>(request);
+  if (!body) return errorResponse("Invalid JSON body.", 400);
+
+  const decision = String(body.decision ?? "").trim().toLowerCase();
+  if (decision !== "approve" && decision !== "reject") {
+    return errorResponse("decision must be 'approve' or 'reject'.", 400);
+  }
+  const notes = String(body.notes ?? "").trim().slice(0, 500);
+
+  const reqRow = await env.DB.prepare(
+    `SELECT id, post_id, user_id, new_build_id, new_url, new_title, new_author_name, new_image_url, status
+     FROM link_update_requests WHERE id = ? LIMIT 1`
+  )
+    .bind(reqId)
+    .first<{
+      id: number;
+      post_id: number;
+      user_id: number;
+      new_build_id: string;
+      new_url: string;
+      new_title: string;
+      new_author_name: string;
+      new_image_url: string;
+      status: string;
+    }>();
+
+  if (!reqRow) return errorResponse("Link update request not found.", 404);
+  if (reqRow.status !== "pending") {
+    return errorResponse("This request has already been reviewed.", 409);
+  }
+
+  if (decision === "reject") {
+    await env.DB.prepare(
+      `UPDATE link_update_requests
+       SET status = 'rejected', reviewed_by = ?, review_notes = ?, reviewed_at = unixepoch()
+       WHERE id = ?`
+    )
+      .bind(admin.id, notes, reqId)
+      .run();
+    return jsonResponse({ ok: true, id: reqId, status: "rejected" }, 200, PRIVATE_NO_STORE_HEADERS);
+  }
+
+  // Approve: update post link & metadata while strictly retaining like_count, favorite_count, post_likes, post_favorites
+  const dup = await env.DB.prepare(
+    "SELECT id FROM posts WHERE build_id = ? AND id != ? AND status != 'removed' LIMIT 1"
+  )
+    .bind(reqRow.new_build_id, reqRow.post_id)
+    .first<{ id: number }>();
+  if (dup) {
+    return errorResponse("Another active post already uses this build link.", 409);
+  }
+
+  await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE posts
+       SET build_id = ?, url = ?, title = ?, author_name = ?, image_url = ?, updated_at = unixepoch()
+       WHERE id = ?`
+    ).bind(
+      reqRow.new_build_id,
+      reqRow.new_url,
+      reqRow.new_title || "Shared Build",
+      reqRow.new_author_name || "",
+      reqRow.new_image_url || "",
+      reqRow.post_id
+    ),
+    env.DB.prepare(
+      `UPDATE link_update_requests
+       SET status = 'approved', reviewed_by = ?, review_notes = ?, reviewed_at = unixepoch()
+       WHERE id = ?`
+    ).bind(admin.id, notes, reqId),
+  ]);
+
+  return jsonResponse(
+    { ok: true, id: reqId, post_id: reqRow.post_id, status: "approved" },
+    200,
+    PRIVATE_NO_STORE_HEADERS
+  );
+}
+
 // --- Router ---
 
 export default {
@@ -3826,6 +4056,10 @@ export default {
       if (refreshMatch && method === "POST") {
         return await handleRefreshPost(request, env, refreshMatch[1]);
       }
+      const linkUpdateMatch = path.match(/^\/api\/posts\/(\d+)\/link-update$/);
+      if (linkUpdateMatch && method === "POST") {
+        return await handleRequestLinkUpdate(request, env, linkUpdateMatch[1]);
+      }
 
       // Reports route
       if (path === "/api/reports" && method === "POST") {
@@ -3853,6 +4087,13 @@ export default {
       }
       if (path === "/api/admin/bans" && method === "GET") {
         return await handleAdminListBans(request, env);
+      }
+      if (path === "/api/admin/link-updates" && method === "GET") {
+        return await handleAdminListLinkUpdates(request, env, url);
+      }
+      const adminLinkUpdateMatch = path.match(/^\/api\/admin\/link-updates\/(\d+)$/);
+      if (adminLinkUpdateMatch && method === "POST") {
+        return await handleAdminReviewLinkUpdate(request, env, adminLinkUpdateMatch[1]);
       }
       if (path === "/api/admin/actions" && method === "POST") {
         return await handleAdminAction(request, env);
