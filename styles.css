@@ -2532,7 +2532,9 @@
     }
     .modal-admin-menu {
       position: absolute;
-      right: 0;
+      left: 50%;
+      right: auto;
+      transform: translateX(-50%);
       bottom: calc(100% + 8px);
       background: #0d1620;
       border: 1px solid rgba(245, 158, 11, 0.5);
