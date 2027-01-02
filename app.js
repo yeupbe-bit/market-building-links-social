@@ -3522,8 +3522,7 @@
       closeMenu();
       if (!builds.length) { showToast("No builds available yet."); return; }
       const pick = builds[Math.floor(Math.random() * builds.length)];
-      markOpened(pick.id);
-      openInSsrApp(pick.url);
+      openModal(pick);
     });
     if (!["newest", "popular", "random"].includes(sortMode)) sortMode = "newest";
 
