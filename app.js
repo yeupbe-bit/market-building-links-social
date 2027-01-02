@@ -265,6 +265,20 @@
     const addStatus     = document.getElementById("addStatus");
     const addTagPicker  = document.getElementById("addTagPicker");
     const addTagCount   = document.getElementById("addTagCount");
+    const addPreviewBtn      = document.getElementById("addPreviewBtn");
+    const addPreviewBox      = document.getElementById("addPreviewBox");
+    const addPreviewImg      = document.getElementById("addPreviewImg");
+    const addPreviewFallback = document.getElementById("addPreviewFallback");
+    const addPreviewTitle    = document.getElementById("addPreviewTitle");
+    const addPreviewAuthor   = document.getElementById("addPreviewAuthor");
+    const addPreviewUrl      = document.getElementById("addPreviewUrl");
+    const addPreviewTags     = document.getElementById("addPreviewTags");
+    const addPreviewStatus   = document.getElementById("addPreviewStatus");
+    const addPreviewBackBtn  = document.getElementById("addPreviewBackBtn");
+    const addConfirmPostBtn  = document.getElementById("addConfirmPostBtn");
+    let pendingAddBuild = null;
+    let addPreviewBusy = false;
+    let addConfirmBusy = false;
 
     const editModal       = document.getElementById("editModal");
     const editCloseBtn    = document.getElementById("editCloseBtn");
@@ -1726,15 +1740,53 @@
     }
 
     /* Add modal */
+    function setAddPreviewStatus(text, isError = false) {
+      if (!addPreviewStatus) return;
+      addPreviewStatus.textContent = text;
+      addPreviewStatus.classList.toggle("error", isError);
+    }
+    function resetAddPreview() {
+      pendingAddBuild = null;
+      addPreviewBusy = false;
+      addConfirmBusy = false;
+      if (addPreviewBtn) {
+        addPreviewBtn.disabled = false;
+        const span = addPreviewBtn.querySelector("span");
+        if (span) span.textContent = "Preview Build";
+      }
+      if (addConfirmPostBtn) {
+        addConfirmPostBtn.disabled = false;
+        const span = addConfirmPostBtn.querySelector("span");
+        if (span) span.textContent = "Confirm & Post";
+      }
+      if (addPreviewBackBtn) addPreviewBackBtn.disabled = false;
+      if (addPreviewBox) addPreviewBox.hidden = true;
+      if (buildForm) buildForm.hidden = false;
+      if (addPreviewImg) {
+        addPreviewImg.removeAttribute("src");
+        addPreviewImg.hidden = true;
+      }
+      if (addPreviewFallback) addPreviewFallback.hidden = true;
+      if (addPreviewTitle) addPreviewTitle.textContent = "";
+      if (addPreviewAuthor) addPreviewAuthor.textContent = "";
+      if (addPreviewUrl) addPreviewUrl.textContent = "";
+      if (addPreviewTags) addPreviewTags.innerHTML = "";
+      setAddPreviewStatus("");
+    }
     function openAddModal() {
       closeMenu();
       setAddStatus("");
+      resetAddPreview();
       buildUrlInput.value = "";
       addSelectedTags = new Set();
       renderTagPicker(addTagPicker, addSelectedTags, addTagCount);
       openDialog(addModal, buildUrlInput);
     }
-    function closeAddModal() { closeDialog(addModal); }
+    function closeAddModal() {
+      if (addConfirmBusy) return;
+      resetAddPreview();
+      closeDialog(addModal);
+    }
 
     /* IO modal */
     function openIoModal() {
@@ -3615,9 +3667,34 @@
     ioCloseBtn.addEventListener("click", closeIoModal);
     ioModal.addEventListener("click", (e) => { if (e.target === ioModal) closeIoModal(); });
 
-    /* Add build */
+    /* Add build (step 1: preview, step 2: confirm & post) */
+    if (addPreviewImg) {
+      addPreviewImg.addEventListener("error", () => {
+        addPreviewImg.hidden = true;
+        if (addPreviewFallback) addPreviewFallback.hidden = false;
+      });
+      addPreviewImg.addEventListener("load", () => {
+        if (addPreviewImg.getAttribute("src")) {
+          addPreviewImg.hidden = false;
+          if (addPreviewFallback) addPreviewFallback.hidden = true;
+        }
+      });
+    }
+
+    if (addPreviewBackBtn) {
+      addPreviewBackBtn.addEventListener("click", () => {
+        if (addConfirmBusy) return;
+        if (addPreviewBox) addPreviewBox.hidden = true;
+        if (buildForm) buildForm.hidden = false;
+        setAddPreviewStatus("");
+        setAddStatus("");
+        if (buildUrlInput) buildUrlInput.focus();
+      });
+    }
+
     buildForm.addEventListener("submit", async (e) => {
       e.preventDefault();
+      if (addPreviewBusy || addConfirmBusy) return;
       if (!currentUser) {
         setAddStatus("Sign in to publish builds.", true);
         showToast("Sign in to publish builds.");
@@ -3641,49 +3718,156 @@
         return;
       }
 
-      setAddStatus("Publishing build…");
-      let createdTitle = "build";
+      addPreviewBusy = true;
+      if (addPreviewBtn) {
+        addPreviewBtn.disabled = true;
+        const span = addPreviewBtn.querySelector("span");
+        if (span) span.textContent = "Loading preview…";
+      }
+      setAddStatus("Fetching build preview…");
+
       try {
-        // Single cache-first POST /api/posts checks buildId cache before scraping and enforces banned authors
-        const { ok, status, data } = await apiFetch("/api/posts", {
-          method: "POST",
-          body: JSON.stringify({
-            url: cleanUrl,
-            tags: selectedTags,
-            notes: "",
-          }),
-        });
+        const { ok, status, data } = await apiFetch(
+          `${WORKER_SCRAPE_BASE}?url=${encodeURIComponent(cleanUrl)}`
+        );
         if (status === 401) {
           setAddStatus("Sign in to publish builds.", true);
           showToast("Sign in to publish builds.");
           openAuthModal();
           return;
         }
-        if (!ok) {
-          const msg = (data && data.error) || `Could not publish build (${status}).`;
+        if (!ok || !data) {
+          const msg = (data && data.error) || `Could not load build preview (${status}).`;
           setAddStatus(msg, true);
           showToast(msg, null, null, 5000, true);
           return;
         }
-        if (data && data.post) {
-          const created = normalizeBuild(data.post, 0);
-          if (created) createdTitle = created.title;
+
+        const previewImage = String(data.imageUrl || data.image_url || "").trim();
+        const previewTitle = String(data.title || "Shared Build").trim() || "Shared Build";
+        const previewAuthor = String(data.author || "").trim();
+
+        pendingAddBuild = {
+          url: cleanUrl,
+          tags: selectedTags,
+          title: previewTitle,
+          author_name: previewAuthor,
+          image_url: previewImage,
+        };
+
+        if (addPreviewTitle) addPreviewTitle.textContent = previewTitle;
+        if (addPreviewAuthor) {
+          addPreviewAuthor.textContent = previewAuthor ? `by ${previewAuthor}` : "";
+          addPreviewAuthor.hidden = !previewAuthor;
         }
+        if (addPreviewUrl) addPreviewUrl.textContent = cleanUrl;
+        if (addPreviewTags) {
+          addPreviewTags.innerHTML = "";
+          for (const tag of selectedTags) {
+            const chip = document.createElement("span");
+            chip.className = "tag-chip";
+            chip.textContent = tag;
+            addPreviewTags.appendChild(chip);
+          }
+        }
+        if (addPreviewImg && addPreviewFallback) {
+          if (previewImage) {
+            addPreviewFallback.hidden = true;
+            addPreviewImg.hidden = false;
+            addPreviewImg.src = previewImage;
+          } else {
+            addPreviewImg.removeAttribute("src");
+            addPreviewImg.hidden = true;
+            addPreviewFallback.hidden = false;
+          }
+        }
+
+        setAddStatus("");
+        setAddPreviewStatus("");
+        if (buildForm) buildForm.hidden = true;
+        if (addPreviewBox) addPreviewBox.hidden = false;
+        if (addConfirmPostBtn) addConfirmPostBtn.focus();
       } catch {
         setAddStatus("Could not reach the server. Please try again.", true);
         showToast("Could not reach the server. Please try again.", null, null, 4000, true);
-        return;
+      } finally {
+        addPreviewBusy = false;
+        if (addPreviewBtn) {
+          addPreviewBtn.disabled = false;
+          const span = addPreviewBtn.querySelector("span");
+          if (span) span.textContent = "Preview Build";
+        }
       }
-
-      await loadPostsFromApi(1);
-      if (viewMode === "profile") loadProfilePosts();
-
-      setAddStatus(`Added "${createdTitle}".`);
-      showToast(`Added "${createdTitle}".`);
-      buildUrlInput.value = "";
-      addSelectedTags = new Set();
-      setTimeout(closeAddModal, 700);
     });
+
+    if (addConfirmPostBtn) {
+      addConfirmPostBtn.addEventListener("click", async () => {
+        if (addConfirmBusy || !pendingAddBuild) return;
+        if (!currentUser) {
+          setAddPreviewStatus("Sign in to publish builds.", true);
+          showToast("Sign in to publish builds.");
+          openAuthModal();
+          return;
+        }
+
+        addConfirmBusy = true;
+        addConfirmPostBtn.disabled = true;
+        if (addPreviewBackBtn) addPreviewBackBtn.disabled = true;
+        const span = addConfirmPostBtn.querySelector("span");
+        if (span) span.textContent = "Posting…";
+        setAddPreviewStatus("Publishing build…");
+
+        let createdTitle = pendingAddBuild.title || "build";
+        try {
+          const { ok, status, data } = await apiFetch("/api/posts", {
+            method: "POST",
+            body: JSON.stringify({
+              url: pendingAddBuild.url,
+              tags: pendingAddBuild.tags,
+              title: pendingAddBuild.title,
+              author_name: pendingAddBuild.author_name,
+              image_url: pendingAddBuild.image_url,
+              notes: "",
+            }),
+          });
+          if (status === 401) {
+            setAddPreviewStatus("Sign in to publish builds.", true);
+            showToast("Sign in to publish builds.");
+            openAuthModal();
+            return;
+          }
+          if (!ok) {
+            const msg = (data && data.error) || `Could not publish build (${status}).`;
+            setAddPreviewStatus(msg, true);
+            showToast(msg, null, null, 5000, true);
+            return;
+          }
+          if (data && data.post) {
+            const created = normalizeBuild(data.post, 0);
+            if (created) createdTitle = created.title;
+          }
+        } catch {
+          setAddPreviewStatus("Could not reach the server. Please try again.", true);
+          showToast("Could not reach the server. Please try again.", null, null, 4000, true);
+          return;
+        } finally {
+          addConfirmBusy = false;
+          if (addConfirmPostBtn) addConfirmPostBtn.disabled = false;
+          if (addPreviewBackBtn) addPreviewBackBtn.disabled = false;
+          if (span) span.textContent = "Confirm & Post";
+        }
+
+        await loadPostsFromApi(1);
+        if (viewMode === "profile") loadProfilePosts();
+
+        setAddPreviewStatus(`Added "${createdTitle}".`);
+        showToast(`Added "${createdTitle}".`);
+        buildUrlInput.value = "";
+        addSelectedTags = new Set();
+        pendingAddBuild = null;
+        setTimeout(closeAddModal, 700);
+      });
+    }
 
     /* Export / download / upload */
     exportBtn.addEventListener("click", async () => {

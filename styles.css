@@ -2309,6 +2309,85 @@
       }
     }
 
+    /* Add build preview & confirm */
+    .add-preview-box {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .add-preview-box[hidden] {
+      display: none !important;
+    }
+    .add-preview-card {
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: var(--radius-control);
+      background: rgba(10, 16, 24, 0.72);
+      overflow: hidden;
+    }
+    .add-preview-media {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: rgba(5, 10, 16, 0.9);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .add-preview-media img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .add-preview-media img[hidden] {
+      display: none !important;
+    }
+    .add-preview-fallback {
+      color: var(--muted);
+      font-size: 0.76rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      padding: 16px;
+      text-align: center;
+    }
+    .add-preview-meta {
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .add-preview-title {
+      font-size: 0.95rem;
+      font-weight: 800;
+      color: #f4f8fc;
+      line-height: 1.25;
+      overflow-wrap: anywhere;
+    }
+    .add-preview-author {
+      font-size: 0.78rem;
+      color: var(--glow);
+      font-weight: 700;
+    }
+    .add-preview-url {
+      font-size: 0.7rem;
+      color: var(--muted);
+      overflow-wrap: anywhere;
+    }
+    .add-preview-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 4px;
+    }
+    .add-preview-actions {
+      display: flex;
+      gap: 8px;
+      justify-content: flex-end;
+    }
+
+
 
 
 

@@ -418,12 +418,37 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
           <div id="addTagPicker" class="tag-fields"></div>
           <div id="addStatus" class="status-msg" role="status" aria-live="polite"></div>
           <div class="io-actions">
-            <button type="submit" class="btn-primary btn-with-icon">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
-              <span>Add Build</span>
+            <button type="submit" id="addPreviewBtn" class="btn-primary btn-with-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+              <span>Preview Build</span>
             </button>
           </div>
         </form>
+        <div id="addPreviewBox" class="add-preview-box" hidden>
+          <p class="field-label" style="margin:0 0 8px">Preview your build before posting</p>
+          <div class="add-preview-card">
+            <div class="add-preview-media">
+              <img id="addPreviewImg" alt="Build preview" loading="eager">
+              <div id="addPreviewFallback" class="add-preview-fallback" hidden>SSR Build Preview Unavailable</div>
+            </div>
+            <div class="add-preview-meta">
+              <div id="addPreviewTitle" class="add-preview-title"></div>
+              <div id="addPreviewAuthor" class="add-preview-author"></div>
+              <div id="addPreviewUrl" class="add-preview-url"></div>
+              <div id="addPreviewTags" class="add-preview-tags"></div>
+            </div>
+          </div>
+          <div id="addPreviewStatus" class="status-msg" role="status" aria-live="polite"></div>
+          <div class="io-actions add-preview-actions">
+            <button type="button" id="addPreviewBackBtn" class="btn-outline btn-with-icon">
+              <span>Back</span>
+            </button>
+            <button type="button" id="addConfirmPostBtn" class="btn-primary btn-with-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+              <span>Confirm &amp; Post</span>
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   </div>
