@@ -2320,6 +2320,11 @@
       right: -3px;
     }
     .hub-dropdown {
+      position: absolute;
+      top: calc(100% + 8px);
+      left: 0;
+      right: auto;
+      transform-origin: top left;
       width: min(360px, calc(100vw - 24px));
       max-height: min(80vh, 560px);
       padding: 8px;
