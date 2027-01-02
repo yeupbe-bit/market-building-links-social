@@ -211,7 +211,6 @@
     const menuDropdown  = document.getElementById("menuDropdown");
     const menuAdmin     = document.getElementById("menuAdmin");
     const menuRandom    = document.getElementById("menuRandom");
-    const menuIO        = document.getElementById("menuIO");
 
     const modal           = document.getElementById("buildModal");
     const modalImg        = document.getElementById("modalImg");
@@ -310,17 +309,6 @@
     const tagBrowseList     = document.getElementById("tagBrowseList");
     const tagSearchInput    = document.getElementById("tagSearchInput");
 
-    const ioModal     = document.getElementById("ioModal");
-    const ioCloseBtn  = document.getElementById("ioCloseBtn");
-    const ioCarSelect = document.getElementById("ioCarSelect");
-    const ioTextarea  = document.getElementById("ioTextarea");
-    const exportBtn   = document.getElementById("exportBtn");
-    const uploadBtn   = document.getElementById("uploadBtn");
-    const downloadBtn = document.getElementById("downloadBtn");
-    const importBtn   = document.getElementById("importBtn");
-    const ioStatus    = document.getElementById("ioStatus");
-    const fileInput   = document.getElementById("fileInput");
-
     const authModal          = document.getElementById("authModal");
     const authCloseBtn       = document.getElementById("authCloseBtn");
     const authModalSub       = document.getElementById("authModalSub");
@@ -385,7 +373,6 @@
     let activeBuild = null;
     let editingBuildId = null;
     let reportingBuildId = null;
-    let importing = false;
     let isLoadingBuilds = true;
     let buildsLoadError = "";
     let currentPage = 1;
@@ -511,25 +498,6 @@
       return `https://www.staticshiftracing.com/b/${match[1]}/`;
     }
 
-    function extractLinksFromInput(raw) {
-      const text = (raw || "").trim();
-      if (!text) return [];
-
-      if (text.startsWith("[") || text.startsWith("{")) {
-        try {
-          const parsed = JSON.parse(text);
-          const arr = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.builds) ? parsed.builds : null);
-          if (arr) {
-            return arr
-              .map((x) => (typeof x === "string" ? x : x && x.url))
-              .filter(Boolean);
-          }
-        } catch { /* not JSON, fall through */ }
-      }
-
-      return text.split(/\r?\n|\s+/).map((s) => s.trim()).filter(Boolean);
-    }
-
     function buildSsrAppUrl(cleanUrl) {
       const parsed = new URL(cleanUrl);
       const path = parsed.pathname.endsWith("/") ? parsed.pathname : `${parsed.pathname}/`;
@@ -543,10 +511,6 @@
     function setAddStatus(text, isError = false) {
       addStatus.textContent = text;
       addStatus.classList.toggle("error", isError);
-    }
-    function setIoStatus(text, isError = false) {
-      ioStatus.textContent = text;
-      ioStatus.classList.toggle("error", isError);
     }
 
     /* Toasts: stacked; important ones (Undo) stick at the top */
@@ -1870,18 +1834,6 @@
       closeDialog(addModal);
     }
 
-    /* IO modal */
-    function openIoModal() {
-      closeMenu();
-      setIoStatus("");
-      ioTextarea.value = builds.map((b) => b.url).join("\n");
-      openDialog(ioModal, ioCloseBtn);
-    }
-    function closeIoModal() {
-      if (importing) return;
-      closeDialog(ioModal);
-    }
-
     /* Render */
     function createEmptyState(iconSvg, title, text, btnLabel, onClick) {
       const wrap = document.createElement("div");
@@ -2164,122 +2116,6 @@
       try { ok = document.execCommand("copy"); } catch {}
       document.body.removeChild(helper);
       return ok;
-    }
-
-    /* Import logic */
-    async function importLinks(rawText) {
-      if (importing) return;
-      if (!currentUser) {
-        setIoStatus("Sign in to import builds to the community.", true);
-        showToast("Sign in to import builds.");
-        openAuthModal();
-        return;
-      }
-      const selectedCar = ioCarSelect ? String(ioCarSelect.value || "").trim() : "";
-      if (!hasCarTag([selectedCar])) {
-        setIoStatus("Please select a Car category tag before importing builds.", true);
-        showToast("Select a Car category tag first.", null, null, 4000, true);
-        return;
-      }
-      const rawLinks = extractLinksFromInput(rawText);
-      if (!rawLinks.length) {
-        setIoStatus("Paste at least one link first.", true);
-        return;
-      }
-
-      const existingUrls = new Set(builds.map((b) => parseStrictBuildUrl(b.url)));
-      const seen = new Set();
-      const toAdd = [];
-      let invalid = 0, dupExisting = 0, dupInput = 0;
-
-      for (const link of rawLinks) {
-        const clean = parseStrictBuildUrl(link);
-        if (!clean) { invalid++; continue; }
-        if (existingUrls.has(clean)) { dupExisting++; continue; }
-        if (seen.has(clean)) { dupInput++; continue; }
-        seen.add(clean);
-        toAdd.push(clean);
-      }
-
-      if (!toAdd.length) {
-        setIoStatus(
-          `Nothing to import. ${invalid} invalid, ${dupExisting} already posted, ${dupInput} duplicates.`,
-          true
-        );
-        return;
-      }
-
-      importing = true;
-      importBtn.disabled = true;
-      exportBtn.disabled = true;
-      uploadBtn.disabled = true;
-
-      let added = 0, failed = 0, banned = 0, authStopped = false;
-      const total = toAdd.length;
-
-      for (let i = 0; i < toAdd.length; i++) {
-        const clean = toAdd[i];
-        setIoStatus(`Publishing ${i + 1}/${total}...`);
-        try {
-          // Single cache-first POST /api/posts request checks build_cache before scraping and enforces banned authors
-          const { ok, status, data } = await apiFetch("/api/posts", {
-            method: "POST",
-            body: JSON.stringify({
-              url: clean,
-              tags: [selectedCar],
-              notes: "",
-            }),
-          });
-          if (status === 401) {
-            authStopped = true;
-            break;
-          }
-          if (status === 403 && data && data.code === "AUTHOR_BANNED") {
-            banned++;
-            continue;
-          }
-          if (status === 409) {
-            dupExisting++;
-            continue;
-          }
-          if (!ok || !data || data.error || data.ok === false) {
-            failed++;
-            continue;
-          }
-          added++;
-        } catch {
-          failed++;
-        }
-      }
-
-      setTimeout(() => {
-        importing = false;
-        importBtn.disabled = false;
-        exportBtn.disabled = false;
-        uploadBtn.disabled = false;
-      }, 800);
-
-      if (authStopped) {
-        setIoStatus("Sign in to publish builds.", true);
-        openAuthModal();
-        return;
-      }
-
-      if (added > 0) {
-        await loadPostsFromApi(1);
-      }
-
-      const parts = [];
-      parts.push(`Published ${added} build${added === 1 ? "" : "s"}`);
-      if (banned) parts.push(`${banned} blocked (banned author)`);
-      if (failed) parts.push(`${failed} failed`);
-      if (invalid) parts.push(`${invalid} invalid`);
-      if (dupExisting) parts.push(`${dupExisting} already posted`);
-      if (dupInput) parts.push(`${dupInput} duplicates in input`);
-      setIoStatus(parts.join(" · "));
-      if (banned) showToast(`${banned} link${banned === 1 ? "" : "s"} skipped (banned build author).`, null, null, 5000, true);
-      if (failed) showToast(`${failed} link${failed === 1 ? "" : "s"} failed to publish.`, null, null, 5000, true);
-      ioTextarea.value = builds.map((b) => b.url).join("\n");
     }
 
     /* Auth */
@@ -3276,7 +3112,6 @@
     dialogClosers.set(addModal, closeAddModal);
     dialogClosers.set(editModal, closeEditModal);
     dialogClosers.set(tagFilterModal, closeTagFilterModal);
-    dialogClosers.set(ioModal, closeIoModal);
     dialogClosers.set(authModal, closeAuthModal);
     dialogClosers.set(reportModal, closeReportModal);
     dialogClosers.set(adminModal, closeAdminModal);
@@ -3690,18 +3525,7 @@
       markOpened(pick.id);
       openInSsrApp(pick.url);
     });
-    menuIO.addEventListener("click", openIoModal);
-
     if (!["newest", "popular", "random"].includes(sortMode)) sortMode = "newest";
-
-    if (ioCarSelect) {
-      for (const car of CAR_TAGS) {
-        const opt = document.createElement("option");
-        opt.value = car;
-        opt.textContent = car;
-        ioCarSelect.appendChild(opt);
-      }
-    }
 
     let lastSearchedQuery = "";
     searchInput.addEventListener("input", () => {
@@ -3970,9 +3794,6 @@
       showToast(`Changes saved.${linkUpdateMsg}`, null, null, requestedNewUrl ? 5000 : 3000);
     });
 
-    ioCloseBtn.addEventListener("click", closeIoModal);
-    ioModal.addEventListener("click", (e) => { if (e.target === ioModal) closeIoModal(); });
-
     /* Add build (step 1: preview, step 2: confirm & post) */
     if (addPreviewImg) {
       addPreviewImg.addEventListener("error", () => {
@@ -4175,57 +3996,6 @@
       });
     }
 
-    /* Export / download / upload */
-    exportBtn.addEventListener("click", async () => {
-      const payload = builds.map((b) => b.url).join("\n");
-      ioTextarea.value = payload;
-      if (!builds.length) { setIoStatus("No builds to export.", true); return; }
-      const ok = await copyToClipboard(payload);
-      setIoStatus(
-        ok
-          ? `Exported ${builds.length} link${builds.length === 1 ? "" : "s"} and copied to clipboard.`
-          : `Exported ${builds.length} link${builds.length === 1 ? "" : "s"} to the box above.`
-      );
-    });
-
-    downloadBtn.addEventListener("click", () => {
-      if (!builds.length) { setIoStatus("No builds to back up.", true); return; }
-      try {
-        const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), builds }, null, 2)], { type: "application/json" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        const date = new Date().toISOString().slice(0, 10);
-        a.href = url;
-        a.download = `ssr-builds-${date}.json`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-        setIoStatus(`Downloaded backup with ${builds.length} build${builds.length === 1 ? "" : "s"}.`);
-      } catch (err) {
-        setIoStatus("Could not create the backup file.", true);
-      }
-    });
-
-    uploadBtn.addEventListener("click", () => {
-      if (importing) return;
-      fileInput.value = "";
-      fileInput.click();
-    });
-    fileInput.addEventListener("change", () => {
-      const file = fileInput.files && fileInput.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        ioTextarea.value = String(reader.result || "");
-        setIoStatus(`Loaded "${file.name}". Press Import Links to add them.`);
-      };
-      reader.onerror = () => setIoStatus("Could not read that file.", true);
-      reader.readAsText(file);
-    });
-
-    importBtn.addEventListener("click", () => importLinks(ioTextarea.value));
-
     /* Keyboard shortcuts */
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
@@ -4253,7 +4023,7 @@
       const tag = (e.target && e.target.tagName) || "";
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(tag) || e.ctrlKey || e.metaKey || e.altKey) return;
       const anyModalOpen = modal.classList.contains("open") || addModal.classList.contains("open")
-        || editModal.classList.contains("open") || ioModal.classList.contains("open")
+        || editModal.classList.contains("open")
         || tagFilterModal.classList.contains("open") || authModal.classList.contains("open")
         || reportModal.classList.contains("open") || adminModal.classList.contains("open")
         || (banModal && banModal.classList.contains("open"));

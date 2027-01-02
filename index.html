@@ -136,13 +136,6 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
             </svg>
             Open Random Build
           </button>
-          <button class="menu-item" id="menuIO" role="menuitem">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
-                 stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 21h14"/>
-            </svg>
-            Import / Export
-          </button>
         </div>
       </div>
     </div>
@@ -556,54 +549,6 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
         </div>
         <input id="tagSearchInput" class="tag-search" type="search" placeholder="Search tags…" aria-label="Search tags" autocomplete="off">
         <div id="tagBrowseList" class="tag-fields"></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Import / Export modal -->
-  <div id="ioModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="ioModalTitle">
-    <div class="modal-window small">
-      <div class="modal-content">
-        <div class="modal-header">
-          <div>
-            <h2 id="ioModalTitle">Import / Export</h2>
-            <p class="modal-author">One link per line</p>
-          </div>
-          <button id="ioCloseBtn" class="modal-close" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg></button>
-        </div>
-
-        <label class="field-label" for="ioCarSelect">Car tag for imported builds <span class="required-note">(required to import)</span></label>
-        <select id="ioCarSelect" class="text-input">
-          <option value="">Select a car…</option>
-        </select>
-
-        <label class="field-label" for="ioTextarea">Build Links</label>
-        <textarea id="ioTextarea" class="json-input" spellcheck="false"
-                  placeholder="https://www.staticshiftracing.com/b/xxxxxxx/&#10;https://www.staticshiftracing.com/b/yyyyyyy/"></textarea>
-
-        <div id="ioStatus" class="status-msg" role="status" aria-live="polite"></div>
-
-        <div class="io-actions">
-          <button id="exportBtn" class="btn-primary btn-with-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>
-            <span>Copy Links</span>
-          </button>
-          <button id="uploadBtn" class="btn-secondary btn-with-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>
-            <span>Upload File</span>
-          </button>
-        </div>
-        <div class="io-actions" style="margin-top:10px">
-          <button id="downloadBtn" class="btn-outline btn-with-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
-            <span>Download Backup</span>
-          </button>
-          <button id="importBtn" class="btn-outline btn-with-icon">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
-            <span>Import Links</span>
-          </button>
-        </div>
-        <input id="fileInput" type="file" accept=".txt,.json,text/plain,application/json" hidden>
       </div>
     </div>
   </div>
