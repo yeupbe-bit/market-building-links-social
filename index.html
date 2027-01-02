@@ -423,6 +423,8 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
           </div>
           <button id="adminDeleteCloseBtn" type="button" class="modal-close" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12"/><path d="M18 6L6 18"/></svg></button>
         </div>
+        <label class="field-label" for="adminDeleteNoteInput" style="margin-top:8px">Note to user (sent via notification)</label>
+        <textarea id="adminDeleteNoteInput" class="text-input notes" maxlength="500" placeholder="Explain why this post is being removed…"></textarea>
         <div class="admin-delete-options">
           <button id="adminDeleteOnlyBtn" type="button" class="btn-danger btn-with-icon">
             <span>Delete post</span>
@@ -515,6 +517,10 @@ document.addEventListener('touchend',end);document.addEventListener('touchcancel
           <p class="picker-hint" id="editTitleHint"><strong>Pick one tag per category.</strong></p>
           <label class="field-label" for="editNotesInput">Notes</label>
           <textarea id="editNotesInput" class="text-input notes" maxlength="500" placeholder="Updates, colours, tips…"></textarea>
+          <div id="editAdminNoteWrap" hidden>
+            <label class="field-label" for="editAdminNoteInput" style="margin-top:8px">Admin note to user (sent via notification)</label>
+            <textarea id="editAdminNoteInput" class="text-input notes" maxlength="500" placeholder="Explain why this post was edited…"></textarea>
+          </div>
           <div id="editStatus" class="status-msg" role="status" aria-live="polite"></div>
           <label class="field-label">Tags <span id="editTagCount" class="picker-count">0 selected</span></label>
           <div id="editTagPicker" class="tag-fields"></div>

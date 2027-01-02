@@ -171,7 +171,7 @@ CREATE INDEX IF NOT EXISTS idx_verification_codes_lookup ON verification_codes (
 CREATE TABLE IF NOT EXISTS notifications (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  type TEXT NOT NULL CHECK (type IN ('post_removed', 'user_banned', 'user_unbanned')),
+  type TEXT NOT NULL CHECK (type IN ('post_removed', 'post_edited', 'user_banned', 'user_unbanned')),
   title TEXT NOT NULL,
   message TEXT NOT NULL DEFAULT '',
   post_id INTEGER REFERENCES posts(id) ON DELETE SET NULL,

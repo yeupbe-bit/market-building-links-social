@@ -300,6 +300,8 @@
     const editAuthorInput = document.getElementById("editAuthorInput");
     const editNewUrlInput = document.getElementById("editNewUrlInput");
     const editNotesInput  = document.getElementById("editNotesInput");
+    const editAdminNoteWrap = document.getElementById("editAdminNoteWrap");
+    const editAdminNoteInput = document.getElementById("editAdminNoteInput");
     const editTagPicker   = document.getElementById("editTagPicker");
     const editTagCount    = document.getElementById("editTagCount");
 
@@ -1167,14 +1169,17 @@
     }
 
     /* Delete */
-    async function deleteBuild(buildId, { restrictLink = false } = {}) {
+    async function deleteBuild(buildId, { restrictLink = false, reason = "" } = {}) {
       const removed = findBuild(buildId);
       if (!removed) return false;
       try {
+        const cleanReason = String(reason || "").trim().slice(0, 500);
         const qs = restrictLink ? "?restrict=1" : "";
-        const { ok, status, data } = await apiFetch(`/api/posts/${encodeURIComponent(removed.id)}${qs}`, {
-          method: "DELETE",
-        });
+        const fetchOpts = { method: "DELETE" };
+        if (restrictLink || cleanReason) {
+          fetchOpts.body = JSON.stringify({ restrict_link: restrictLink, reason: cleanReason });
+        }
+        const { ok, status, data } = await apiFetch(`/api/posts/${encodeURIComponent(removed.id)}${qs}`, fetchOpts);
         if (status === 401) {
           showToast("Sign in to delete builds.");
           openAuthModal();
@@ -1686,6 +1691,7 @@
       const build = activeBuildId ? findBuild(activeBuildId) : activeBuild;
       if (!build || !isAdminUser() || !adminDeleteModal) return;
       if (adminDeleteText) adminDeleteText.textContent = `Choose how to remove "${build.title}".`;
+      if (adminDeleteNoteInput) adminDeleteNoteInput.value = "";
       if (adminDeleteStatus) {
         adminDeleteStatus.textContent = "";
         adminDeleteStatus.classList.remove("error");
@@ -1693,7 +1699,7 @@
       adminDeleteBusy = false;
       if (adminDeleteOnlyBtn) adminDeleteOnlyBtn.disabled = false;
       if (adminDeleteRestrictBtn) adminDeleteRestrictBtn.disabled = false;
-      openDialog(adminDeleteModal, adminDeleteCancelBtn, modalAdminBtn);
+      openDialog(adminDeleteModal, adminDeleteNoteInput || adminDeleteCancelBtn, modalAdminBtn);
     }
     function closeAdminDeleteModal() {
       if (adminDeleteBusy || !adminDeleteModal) return;
@@ -1702,6 +1708,7 @@
     async function runAdminDelete(restrictLink) {
       const build = activeBuildId ? findBuild(activeBuildId) : activeBuild;
       if (!build || !isAdminUser() || adminDeleteBusy) return;
+      const reason = adminDeleteNoteInput ? adminDeleteNoteInput.value.trim().slice(0, 500) : "";
       adminDeleteBusy = true;
       if (adminDeleteOnlyBtn) adminDeleteOnlyBtn.disabled = true;
       if (adminDeleteRestrictBtn) adminDeleteRestrictBtn.disabled = true;
@@ -1709,7 +1716,7 @@
         adminDeleteStatus.textContent = restrictLink ? "Deleting post & restricting link…" : "Deleting post…";
         adminDeleteStatus.classList.remove("error");
       }
-      const deleted = await deleteBuild(build.id, { restrictLink });
+      const deleted = await deleteBuild(build.id, { restrictLink, reason });
       adminDeleteBusy = false;
       if (adminDeleteOnlyBtn) adminDeleteOnlyBtn.disabled = false;
       if (adminDeleteRestrictBtn) adminDeleteRestrictBtn.disabled = false;
@@ -3892,10 +3899,16 @@
         }
       }
 
+      const patchBody = { notes: nextNotes, tags: nextTags };
+      if (editAdminNoteWrap && !editAdminNoteWrap.hidden && editAdminNoteInput) {
+        const note = editAdminNoteInput.value.trim().slice(0, 500);
+        if (note) patchBody.admin_note = note;
+      }
+
       try {
         const { ok, status, data } = await apiFetch(`/api/posts/${encodeURIComponent(build.id)}`, {
           method: "PATCH",
-          body: JSON.stringify({ notes: nextNotes, tags: nextTags }),
+          body: JSON.stringify(patchBody),
         });
         if (status === 401) {
           showToast("Sign in to edit builds.");
@@ -4370,6 +4383,7 @@
 
     function formatNotifTypeLabel(type) {
       if (type === "post_removed") return "Post Removed";
+      if (type === "post_edited") return "Post Edited";
       if (type === "user_banned") return "Suspension / Ban";
       if (type === "user_unbanned") return "Ban Lifted";
       return "Notice";

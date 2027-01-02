@@ -80,7 +80,7 @@ interface BannedAuthorRow {
   banned_by_username?: string | null;
 }
 
-type NotificationType = "post_removed" | "user_banned" | "user_unbanned";
+type NotificationType = "post_removed" | "post_edited" | "user_banned" | "user_unbanned";
 
 interface NotificationRow {
   id: number;
@@ -326,7 +326,7 @@ function ensureSchema(db: D1Database): Promise<void> {
         `CREATE TABLE IF NOT EXISTS notifications (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-          type TEXT NOT NULL CHECK (type IN ('post_removed', 'user_banned', 'user_unbanned')),
+          type TEXT NOT NULL CHECK (type IN ('post_removed', 'post_edited', 'user_banned', 'user_unbanned')),
           title TEXT NOT NULL,
           message TEXT NOT NULL DEFAULT '',
           post_id INTEGER REFERENCES posts(id) ON DELETE SET NULL,
@@ -339,6 +339,37 @@ function ensureSchema(db: D1Database): Promise<void> {
         `CREATE INDEX IF NOT EXISTS idx_notifications_user_unread ON notifications (user_id, id DESC) WHERE is_read = 0`,
       ];
       await db.batch(statements.map((sql) => db.prepare(sql)));
+
+      // Safe one-time migration to allow 'post_edited' notification type on existing D1 tables
+      const notifTable = await db
+        .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'notifications' LIMIT 1")
+        .first<{ sql: string }>();
+      if (notifTable?.sql && !notifTable.sql.includes("post_edited")) {
+        await db.batch([
+          db.prepare(
+            `CREATE TABLE IF NOT EXISTS notifications_new (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+              type TEXT NOT NULL CHECK (type IN ('post_removed', 'post_edited', 'user_banned', 'user_unbanned')),
+              title TEXT NOT NULL,
+              message TEXT NOT NULL DEFAULT '',
+              post_id INTEGER REFERENCES posts(id) ON DELETE SET NULL,
+              ban_expires_at INTEGER,
+              is_read INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0, 1)),
+              read_at INTEGER,
+              created_at INTEGER NOT NULL DEFAULT (unixepoch())
+            )`
+          ),
+          db.prepare(
+            `INSERT INTO notifications_new (id, user_id, type, title, message, post_id, ban_expires_at, is_read, read_at, created_at)
+             SELECT id, user_id, type, title, message, post_id, ban_expires_at, is_read, read_at, created_at FROM notifications`
+          ),
+          db.prepare("DROP TABLE notifications"),
+          db.prepare("ALTER TABLE notifications_new RENAME TO notifications"),
+          db.prepare("CREATE INDEX IF NOT EXISTS idx_notifications_user_created ON notifications (user_id, id DESC)"),
+          db.prepare("CREATE INDEX IF NOT EXISTS idx_notifications_user_unread ON notifications (user_id, id DESC) WHERE is_read = 0"),
+        ]);
+      }
 
       // Safe additive column migration for existing production users table
       const userCols = await db.prepare("PRAGMA table_info(users)").all<{ name: string }>();
@@ -2624,6 +2655,7 @@ async function handleUpdatePost(request: Request, env: Env, postIdStr: string): 
     image_url?: unknown;
     tags?: unknown;
     notes?: unknown;
+    admin_note?: unknown;
   }>(request);
   if (!body) return errorResponse("Invalid JSON body.", 400);
 
@@ -2681,6 +2713,20 @@ async function handleUpdatePost(request: Request, env: Env, postIdStr: string): 
 
   if (!updated) return errorResponse("Failed to update post.", 500);
 
+  if (user.role === "admin" && existing.user_id !== user.id) {
+    const adminNote = String(body.admin_note ?? "").trim().slice(0, 500);
+    const notifMsg = adminNote
+      ? `Your build "${updated.title || "Build"}" was edited by a moderator.\nNote: ${adminNote}`
+      : `Your build "${updated.title || "Build"}" was edited by a moderator.`;
+    await createNotificationStmt(env.DB, {
+      userId: existing.user_id,
+      type: "post_edited",
+      title: "Build edited by moderator",
+      message: notifMsg,
+      postId,
+    }).run();
+  }
+
   const ownerRow =
     updated.user_id === user.id
       ? { username: user.username }
@@ -2719,9 +2765,11 @@ async function handleDeletePost(request: Request, env: Env, postIdStr: string): 
     return errorResponse("Invalid post ID.", 400);
   }
 
-  const existing = await env.DB.prepare("SELECT id, user_id, build_id, url, status FROM posts WHERE id = ?")
+  const existing = await env.DB.prepare(
+    "SELECT id, user_id, build_id, url, title, status FROM posts WHERE id = ?"
+  )
     .bind(postId)
-    .first<{ id: number; user_id: number; build_id: string; url: string; status: string }>();
+    .first<{ id: number; user_id: number; build_id: string; url: string; title: string; status: string }>();
   if (!existing || existing.status === "removed") {
     return errorResponse("Post not found.", 404);
   }
@@ -2733,16 +2781,22 @@ async function handleDeletePost(request: Request, env: Env, postIdStr: string): 
   const reqUrl = new URL(request.url);
   let restrictLink = reqUrl.searchParams.get("restrict") === "1";
   let reason = String(reqUrl.searchParams.get("reason") ?? "").trim().slice(0, 500);
-  if (!restrictLink && request.headers.get("content-type")?.includes("application/json")) {
+  if (request.headers.get("content-type")?.includes("application/json")) {
     const body = await readJsonBody<{ restrict_link?: unknown; reason?: unknown }>(request);
     if (body) {
       if (body.restrict_link) restrictLink = true;
-      if (body.reason != null) reason = String(body.reason).trim().slice(0, 500);
+      if (body.reason != null && String(body.reason).trim() !== "") {
+        reason = String(body.reason).trim().slice(0, 500);
+      }
     }
   }
 
+  const shouldNotify = user.role === "admin" && existing.user_id !== user.id;
+  const postLabel = existing.title || "Shared Build";
+  const statements: D1PreparedStatement[] = [];
+
   if (restrictLink && user.role === "admin") {
-    await env.DB.batch([
+    statements.push(
       env.DB.prepare(
         `INSERT INTO restricted_links (build_id, url, reason, restricted_by, created_at)
          VALUES (?, ?, ?, ?, unixepoch())
@@ -2751,14 +2805,30 @@ async function handleDeletePost(request: Request, env: Env, postIdStr: string): 
            reason = excluded.reason,
            restricted_by = excluded.restricted_by,
            created_at = unixepoch()`
-      ).bind(existing.build_id, existing.url, reason || `Restricted when deleting post #${postId}`, user.id),
-      env.DB.prepare("DELETE FROM posts WHERE id = ?").bind(postId),
-    ]);
-    return jsonResponse({ ok: true, id: postId, restricted: true });
+      ).bind(existing.build_id, existing.url, reason || `Restricted when deleting post #${postId}`, user.id)
+    );
   }
 
-  await env.DB.prepare("DELETE FROM posts WHERE id = ?").bind(postId).run();
-  return jsonResponse({ ok: true, id: postId, restricted: false });
+  statements.push(env.DB.prepare("DELETE FROM posts WHERE id = ?").bind(postId));
+
+  if (shouldNotify) {
+    const baseMsg = restrictLink
+      ? `Your build "${postLabel}" was removed by a moderator and its link has been restricted.`
+      : `Your build "${postLabel}" was removed by a moderator.`;
+    const fullMsg = reason ? `${baseMsg}\nNote: ${reason}` : baseMsg;
+    statements.push(
+      createNotificationStmt(env.DB, {
+        userId: existing.user_id,
+        type: "post_removed",
+        title: restrictLink ? "Build removed & link restricted" : "Build removed by moderator",
+        message: fullMsg,
+        postId: null,
+      })
+    );
+  }
+
+  await env.DB.batch(statements);
+  return jsonResponse({ ok: true, id: postId, restricted: Boolean(restrictLink && user.role === "admin") });
 }
 
 async function handleToggleLike(request: Request, env: Env, postIdStr: string): Promise<Response> {
